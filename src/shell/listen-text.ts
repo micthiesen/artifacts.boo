@@ -7,7 +7,7 @@ import type { SpeakUnit } from "../shared/protocol.ts";
  * never waits behind a long one, and the model doesn't drift.
  */
 export const MAX_CHARS = 160;
-/** About how many characters the voice says a second at 1× (Bruno at Listen's pace); only used to plan ahead. */
+/** About how many characters the voice says a second at 1× (Delia keeps Bruno's pace); only used to plan ahead. */
 export const CHARS_PER_SECOND = 14;
 /**
  * Audio is made this many seconds of listening ahead of the sentence playing, counted in text rather than

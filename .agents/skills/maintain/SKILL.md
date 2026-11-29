@@ -52,8 +52,9 @@ bun outdated; bun audit; npm view bun version; npm view alchemy dist-tags
   alchemy. Note what we should adopt or what could break, and act on it.
 - **Update:** `bun update` for in-range versions and a refreshed lockfile,
   edit `package.json` for exact pins and majors. Keep exact pins exact.
-  `onnxruntime-web` is pinned with Listen's voice build (`scripts/build.ts`):
-  change it only with a Listen check in the browser. `three` is pinned
+  Listen's speech runtime is vendored (`vendor/phonon/`, a pinned commit of
+  blixt/phonon), not a package: a newer upstream is adopted by hand, with
+  `bun spikes/tts-check.ts` and a Listen check in the browser. `three` is pinned
   because saved artifacts call it directly from `<Scene>` build code: cross
   a release only with its Migration Guide read, the `scene` harness sample
   looked at (`/frame/scene.check.html`), and, after the deploy, an

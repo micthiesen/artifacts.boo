@@ -5,8 +5,8 @@
   "license": "FSL-1.1-ALv2",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p . && tsc -p src/shell && tsc -p src/shell/sw && tsc -p src/kit",
-    "test": "bun test test/ src/",
+    "typecheck": "tsc -p . && tsc -p src/shell && tsc -p src/shell/sw && tsc -p src/kit && tsc -p src/tts",
+    "test": "bun test test/ src/ vendor/",
     "deploy": "bun run build && alchemy deploy --stage prod",
     "build": "bun run build:kit && bun scripts/build-tts.ts && bun --preload ./spikes/text-loader.ts scripts/kit-exports.ts && bun --preload ./spikes/text-loader.ts scripts/build-demos.ts && bun scripts/build.ts",
     "build:kit": "bun scripts/build-kit.ts",
@@ -21,7 +21,6 @@
     "clsx": "^2.1.1",
     "es-module-lexer": "^3.0.4",
     "lucide-react": "^1.73.0",
-    "onnxruntime-web": "1.31.1",
     "pele": "^1.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

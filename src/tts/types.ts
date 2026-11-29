@@ -1,15 +1,18 @@
 // Messages between the shell's Listen player and the speech worker, and the
 // asset manifest scripts/build-tts.ts writes.
 
+/** A static file under /kit/v1/tts/ and its size, so the first download can show real progress. */
+export type TtsAsset = { url: string; bytes: number };
+
 export type TtsManifest = {
-  model: string;
-  lexicon: string;
-  g2p: string;
+  /** Phonon 31M's weights, in parts (each within the static asset limit), to be joined in order. */
+  weights: TtsAsset[];
+  tokenizer: TtsAsset;
+  /** The one voice (Delia): its catalogue name and id. */
+  voice: TtsAsset & { name: string; id: string };
+  /** The runtime's CPU kernels, for WebAssembly SIMD and for relaxed SIMD. */
+  wasm: { simd: TtsAsset; relaxed: TtsAsset };
   notices: string;
-  /** The one voice (Bruno), with its speed prior from the model's config. */
-  voice: { url: string; speed: number };
-  /** Uncompressed sizes, so the first download can show real progress. */
-  bytes: { model: number; lexicon: number; g2p: number; voice: number };
 };
 
 /** A spoken word: [s, e) in the sentence's text, and when it is heard, in seconds of audio. */
@@ -26,7 +29,7 @@ export type ToWorker =
   | { t: "load"; base: string }
   /** At most MAX_SENTENCE characters; longer text is cut. */
   | { t: "synth"; id: number; text: string }
-  /** Drop queued sentences with an id below this (the reader jumped). */
+  /** Drop queued sentences with an id below this (the reader jumped), and stop the one being made. */
   | { t: "cancel"; before: number };
 
 export type FromWorker =

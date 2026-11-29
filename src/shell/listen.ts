@@ -19,9 +19,11 @@ const RATE_KEY = "art:listen:rate";
 const HINT_KEY = "art:listen:hinted";
 /**
  * Words are passed to the wisp this far ahead of being heard (seconds of real time), so its hop lands as each
- * begins; never more than half the word it's on, so it never leaves a word before it's spoken.
+ * begins; never more than half the word it's on, so it never leaves a word before it's spoken. Set for Phonon's
+ * word times (0.15 s suited Kitten's): measured against a recogniser's on the held-out sentences, it keeps the
+ * wisp on the word being heard about as often as Kitten's did.
  */
-const WISP_LEAD = 0.15;
+const WISP_LEAD = 0.1;
 /** Short waits don't announce themselves: a status that flashes for a moment is noise. */
 const QUIET_MS = 400;
 /** If the page doesn't answer (its script failed), say so rather than wait forever. */

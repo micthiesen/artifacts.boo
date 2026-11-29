@@ -28,17 +28,20 @@ await build({ ...common, entryPoints: ["src/shell/settings.ts"], outfile: "dist/
 await build({ ...common, entryPoints: ["src/shell/admin.ts"], outfile: "dist/kit/static/admin.js", platform: "browser" });
 await build({ ...common, entryPoints: ["src/shell/layout-check.ts"], outfile: "dist/kit/static/layout-check.js", platform: "browser" });
 await build({ ...common, entryPoints: ["src/shell/forms.ts"], outfile: "dist/kit/static/forms.js", platform: "browser" });
-// Listen's speech worker, on the shell's origin. scripts/build-tts.ts has put the model, voices and lexicon
-// under /kit/v1/tts/ and written their hashed names to the manifest; the ONNX runtime's WebAssembly goes beside them.
+// Listen's speech worker, on the shell's origin. scripts/build-tts.ts has put the model, voice, tokenizer and
+// the runtime's WebAssembly under /kit/v1/tts/ and written their hashed names to the manifest.
 {
-  const ortVersion = (await Bun.file("node_modules/onnxruntime-web/package.json").json()).version as string;
-  const ortDir = `dist/kit/kit/v1/tts/ort-${ortVersion}`;
-  await mkdir(ortDir, { recursive: true });
-  await cp("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm", `${ortDir}/ort-wasm-simd-threaded.wasm`);
-  await cp("node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs", `${ortDir}/ort-wasm-simd-threaded.mjs`);
   const manifest = await Bun.file("node_modules/.cache/tts/manifest.json").json();
   // scripts/build-tts.ts must have run after build-kit (which empties dist/kit): a missing file would be a silent 404.
-  for (const url of [manifest.model, manifest.lexicon, manifest.g2p, manifest.notices, manifest.voice.url] as string[]) {
+  const urls: string[] = [
+    ...manifest.weights.map((w: { url: string }) => w.url),
+    manifest.tokenizer.url,
+    manifest.voice.url,
+    manifest.wasm.simd.url,
+    manifest.wasm.relaxed.url,
+    manifest.notices,
+  ];
+  for (const url of urls) {
     if (!(await Bun.file(`dist/kit${url}`).exists())) throw new Error(`dist/kit${url} is missing: run the full bun run build`);
   }
   await build({
@@ -46,15 +49,8 @@ await build({ ...common, entryPoints: ["src/shell/forms.ts"], outfile: "dist/kit
     entryPoints: ["src/tts/worker.ts"],
     outfile: "dist/kit/static/tts-worker.js",
     platform: "browser",
-    banner: { js: `/* Listen's speech worker. Third-party licences (onnxruntime-web, Kitten TTS, g2p_en, CMUdict): ${manifest.notices} */` },
-    define: {
-      __TTS_MANIFEST__: JSON.stringify(manifest),
-      __ORT_WASM__: JSON.stringify({
-        wasm: `/kit/v1/tts/ort-${ortVersion}/ort-wasm-simd-threaded.wasm`,
-        mjs: `/kit/v1/tts/ort-${ortVersion}/ort-wasm-simd-threaded.mjs`,
-        bytes: Bun.file(`${ortDir}/ort-wasm-simd-threaded.wasm`).size,
-      }),
-    },
+    banner: { js: `/* Listen's speech worker. Third-party licences (Phonon 31M and its voice by Gradium, blixt/phonon): ${manifest.notices} */` },
+    define: { __TTS_MANIFEST__: JSON.stringify(manifest), __PROFILE__: "false" },
   });
 }
 // The service worker must be served from the root to control every page.

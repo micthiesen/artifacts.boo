@@ -257,8 +257,11 @@ are the `.art-move-*` classes in `src/kit/motion.css` and `shell.css`.
 **Listen is media, not a cue.** Reading an artifact aloud (`src/shell/listen.ts`)
 is something the reader asked for, so it plays through an `<audio>` element,
 ignores the Sounds setting, and never uses Web Audio. Its speech is made on the
-reader's device by a worker on the shell's origin (`src/tts/`); the model and
-everything it ships stay MIT, Apache-2.0 or BSD, never GPL (so no eSpeak).
+reader's device by a worker on the shell's origin (`src/tts/`), with Phonon 31M
+in Delia's voice on the vendored blixt/phonon runtime (`vendor/phonon/`); the
+model and everything it ships stay MIT, Apache-2.0 or BSD, never GPL (so no
+eSpeak) and never non-commercial (so none of Gradium's Phonon 40M models, nor
+a voice that isn't Apache-2.0).
 The voice files are static assets fetched from the apex, so one cached copy
 serves every workspace and nothing runs or bills while nobody listens.
 

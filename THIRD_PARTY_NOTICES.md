@@ -69,13 +69,13 @@ SOFTWARE.
 
 The speech worker (`src/tts/`, served at `/static/tts-worker.js`) and its
 files under `/kit/v1/tts/` bundle the following. The full texts ship as
-`/kit/v1/tts/NOTICES.<hash>.txt` beside the model. Nothing GPL is used:
-pronunciation comes from CMUdict and g2p_en, not eSpeak.
+`/kit/v1/tts/NOTICES.<hash>.txt` beside the model. Nothing GPL is used, and
+only Phonon 31M and its Apache-2.0 voices ship: Gradium's Phonon 40M models
+are CC BY-NC 4.0 and are not used.
 
 | Component | License |
 |---|---|
-| Kitten TTS nano 0.8 (model and Bruno voice), KittenML | Apache-2.0 |
-| g2p_en (neural model for words not in the dictionary, re-implemented in TypeScript), Kyubyong Park | Apache-2.0 |
-| CMU Pronouncing Dictionary, Carnegie Mellon University | BSD-2-Clause style |
-| onnxruntime-web (and its WebAssembly runtime), Microsoft Corporation | MIT |
+| Phonon 31M (model and tokenizer), Gradium; converted for blixt/phonon. Builds on Pocket TTS and Mimi by Kyutai | Apache-2.0 |
+| Phonon voice Delia (`gradium/phonon-voices`), Gradium | Apache-2.0 |
+| blixt/phonon runtime, CPU tier (vendored in `vendor/phonon/`, with its WebAssembly kernels) | Apache-2.0 |
 | Text normalisation rules adapted from KittenTTS `preprocess.py` | Apache-2.0 |

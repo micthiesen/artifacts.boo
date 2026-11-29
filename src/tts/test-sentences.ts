@@ -1,6 +1,6 @@
 // Sentences for the speech engine's tests.
 
-/** Used to tune the espeak-ng rules in phonemize.ts. */
+/** Everyday sentences, once used to tune Kitten's phonemizer; now part of the planner's tests. */
 export const TUNING = [
   "Hello, world.",
   "The quick brown fox jumps over the lazy dog.",
@@ -54,7 +54,7 @@ export const TUNING = [
   "Notifications only email people who have signed in.",
 ];
 
-/** Not used to tune the rules in phonemize.ts, so the similarity score on them is a fair estimate. */
+/** Held out from any tuning: the speech checks (spikes/tts-check.ts) time and score these. */
 export const HELD_OUT = [
   "Good morning! Did you sleep well?",
   "The library closes early on Sundays during the summer.",

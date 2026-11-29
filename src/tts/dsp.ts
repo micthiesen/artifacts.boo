@@ -1,6 +1,28 @@
 // Listen's audio encoding, done on the samples in the speech worker (no Web
 // Audio: src/shared/sound.ts stays the only file that touches it).
 
+/**
+ * Where the sound in `pcm` begins and ends, in samples: the first and last 10 ms window louder
+ * than `db` (the vendored timing.ts's threshold for silence). [0, 0] for silence throughout.
+ */
+export function speechBounds(pcm: Float32Array, rate: number, db = -45): [number, number] {
+  const hop = Math.round(rate / 100);
+  const floor = 10 ** (db / 20);
+  const loud = (w: number) => {
+    let s = 0;
+    const end = Math.min(pcm.length, (w + 1) * hop);
+    for (let i = w * hop; i < end; i++) s += pcm[i]! * pcm[i]!;
+    return Math.sqrt(s / (end - w * hop)) > floor;
+  };
+  const windows = Math.ceil(pcm.length / hop);
+  let first = 0;
+  while (first < windows && !loud(first)) first++;
+  if (first === windows) return [0, 0];
+  let last = windows - 1;
+  while (last > first && !loud(last)) last--;
+  return [first * hop, Math.min(pcm.length, (last + 1) * hop)];
+}
+
 /** 16-bit mono WAV, peak-limited so nothing clips. */
 export function toWav(pcm: Float32Array, rate: number): ArrayBuffer {
   let peak = 0;

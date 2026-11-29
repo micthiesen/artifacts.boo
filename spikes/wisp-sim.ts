@@ -58,7 +58,7 @@ type Event = { t: number; kind: "word" | "block"; i: number } | { t: number; kin
 const events: Event[] = [];
 const heardAt = new Map<number, number>();
 /** How early words are handed to the wisp (the page's WISP_LEAD, real seconds). */
-const LEAD = Number(opt("lead", "0.15"));
+const LEAD = Number(opt("lead", "0.1"));
 let t = 0.5;
 let lastDur = 0.3;
 const tapAt = Math.floor(words.length * 0.35);
