@@ -38,6 +38,23 @@ export default Alchemy.Stack(
       yield* Cloudflare.DNS.Record("WorkspacesDns", { zoneId: zone.id, name: `*.${domain}`, type: "AAAA", content: "100::", proxied: true, ttl: 1 });
     }
 
+    // A workspace's site is served on a domain of its own (docs/DEPLOY.md, "Sites"). Every hostname in
+    // SITE_DOMAINS gets a proxied DNS record and a Worker route here, in whichever zone of this account it
+    // belongs to; which workspace it serves is set afterwards through the operator API. A stage takes the
+    // list as given, so give a stage its own test hostname, never prod's.
+    const siteHosts = (yield* optional("SITE_DOMAINS")).split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+    const siteRoutes: { pattern: string; zoneId: string }[] = [];
+    for (const host of siteHosts) {
+      let siteZone: { id: string } | undefined;
+      for (const candidate of Cloudflare.Zone.zoneNameCandidates(host)) {
+        siteZone = yield* Cloudflare.Zone.findZoneByName({ accountId, name: candidate }).pipe(Effect.orDie);
+        if (siteZone) break;
+      }
+      if (!siteZone) return yield* Effect.die(new Error(`SITE_DOMAINS: no zone for ${host} in this account`));
+      yield* Cloudflare.DNS.Record(`SiteDns-${host.replace(/[^a-z0-9]+/g, "-")}`, { zoneId: siteZone.id, name: host, type: "AAAA", content: "100::", proxied: true, ttl: 1 });
+      siteRoutes.push({ pattern: `${host}/*`, zoneId: siteZone.id });
+    }
+
     const mailHost = prod ? `mail.${domain}` : `mail-${stage}.${domain}`;
     yield* Cloudflare.Email.SendingSubdomain("Mail", { zoneId: zone.id, name: mailHost });
     const mailFrom = `sign-in@${mailHost}`;
@@ -99,7 +116,7 @@ export default Alchemy.Stack(
       workersDev: false,
       // Prod's wildcard route also matches a stage's apex (<stage>.domain) and
       // outranks its custom domain, so stages route their apex explicitly.
-      routes: [{ pattern: `*${workspaceSuffix}/*`, zoneId: zone.id }, ...(prod ? [] : [{ pattern: `${apexHost}/*`, zoneId: zone.id }])],
+      routes: [{ pattern: `*${workspaceSuffix}/*`, zoneId: zone.id }, ...(prod ? [] : [{ pattern: `${apexHost}/*`, zoneId: zone.id }]), ...siteRoutes],
       // Workers Logs, so sign-in and email failures can be looked up afterwards.
       observability: { enabled: true },
       env: {

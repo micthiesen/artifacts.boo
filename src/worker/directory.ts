@@ -9,6 +9,7 @@ import type { ChannelType } from "./notify.ts";
 import { DIRECTORY_TABLES } from "./tables.ts";
 import { isPaidPlan, type PaidPlanId, type PlanId } from "./plans.ts";
 import { planFor, type BillingUpdate } from "./billing.ts";
+import { validSiteHost } from "./site.ts";
 
 export type BillingRecord = {
   provider: string;
@@ -52,6 +53,8 @@ export type WorkspaceRecord = {
   statsAt: string | null;
   job: WorkspaceJob | null;
   jobError: { message: string; at: string } | null;
+  /** The hostnames its site is served on (the first is canonical, the rest redirect to it); empty: no site. */
+  siteHosts: string[];
 };
 
 export type WorkspaceStats = { artifacts: number; members: number; bytes: number; lastActivity: string | null; plan?: PlanId; freeTeam?: boolean };
@@ -181,7 +184,7 @@ type AsyncMethods<T> = {
 export type DirectoryApi = AsyncMethods<
   Pick<
     Directory,
-    | "createWorkspace" | "createOwnWorkspace" | "canMakeWorkspace" | "selfServeFullToday" | "setCreator" | "allowReport" | "forgetPerson" | "forgetTestPeople" | "recordOps" | "opsEvents" | "billingAll" | "allowCase" | "addCase" | "updateCase" | "supportCase" | "supportCaseByArtifact" | "supportCases" | "supportStats" | "addDraft" | "draft" | "approveDraft" | "attachCase" | "dropCase" | "recordErrorGroup" | "errorGroups" | "addFeedback" | "feedbackCounts" | "feedbackItems" | "closeFeedback" | "addInbox" | "addInboxMany" | "forgetInbox" | "inbox" | "unreadCount" | "markInboxRead" | "markInboxReadFor" | "openInbox" | "billing" | "applyBilling" | "billingPlan" | "endBilling" | "slugForSubscription" | "workspace" | "workspaces" | "setSuspended" | "removeWorkspace" | "recordStats" | "setMembership"
+    | "createWorkspace" | "createOwnWorkspace" | "canMakeWorkspace" | "selfServeFullToday" | "setCreator" | "allowReport" | "forgetPerson" | "forgetTestPeople" | "recordOps" | "opsEvents" | "billingAll" | "allowCase" | "addCase" | "updateCase" | "supportCase" | "supportCaseByArtifact" | "supportCases" | "supportStats" | "addDraft" | "draft" | "approveDraft" | "attachCase" | "dropCase" | "recordErrorGroup" | "errorGroups" | "addFeedback" | "feedbackCounts" | "feedbackItems" | "closeFeedback" | "addInbox" | "addInboxMany" | "forgetInbox" | "inbox" | "unreadCount" | "markInboxRead" | "markInboxReadFor" | "openInbox" | "billing" | "applyBilling" | "billingPlan" | "endBilling" | "slugForSubscription" | "workspace" | "workspaces" | "setSuspended" | "setSiteHosts" | "removeWorkspace" | "recordStats" | "setMembership"
     | "replaceMemberships" | "membershipsOf" | "names" | "profile" | "setName" | "addChannel" | "removeChannel" | "channelConfig" | "channelsFor"
     | "recordChannelResult" | "recordChannelResults" | "startLogin" | "verifyLogin" | "hasSignedIn" | "recordContact" | "recordVisit" | "allowChannelTest" | "signInDiagnostics" | "setEmailNotifications" | "recordJob" | "publish" | "exportPage" | "importBegin" | "importRows" | "importEnd"
     | "backup" | "backups" | "restore" | "passkeys" | "passkey" | "addPasskey" | "removePasskey" | "usePasskey"
@@ -258,6 +261,7 @@ const BACKUP_ROOT = "_directory";
 /** KV key holding the workspace list the Worker routes by. */
 export const WORKSPACE_LIST_KEY = "artifacts:workspaces";
 const BACKUPS_KEEP = 30;
+const SITE_HOSTS_MAX = 5;
 
 const MIGRATIONS: Migration[] = [
   (sql) =>
@@ -415,6 +419,8 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE billing ADD COLUMN sub_at INTEGER;
       ALTER TABLE billing ADD COLUMN superseded TEXT;
     `),
+  // A workspace's site: the hostnames it is served on (a JSON array, the first canonical). Null: no site.
+  (sql) => sql.exec(`ALTER TABLE workspaces ADD COLUMN site_hosts TEXT`),
 ];
 
 export class Directory extends DurableObject {
@@ -443,8 +449,11 @@ export class Directory extends DurableObject {
   publish(): Promise<void> {
     const run = async () => {
       if (!this.kv) return;
-      const list = Object.fromEntries(this.workspaces().map((w) => [w.slug, { name: w.name, suspended: w.suspended }]));
-      await this.kv.put(WORKSPACE_LIST_KEY, JSON.stringify({ at: new Date().toISOString(), list }));
+      const all = this.workspaces();
+      const list = Object.fromEntries(all.map((w) => [w.slug, { name: w.name, suspended: w.suspended }]));
+      // Site domains route by this list too, so a hostname nobody attached never wakes a workspace.
+      const sites = Object.fromEntries(all.flatMap((w) => w.siteHosts.map((host) => [host, { slug: w.slug, canonical: w.siteHosts[0] }])));
+      await this.kv.put(WORKSPACE_LIST_KEY, JSON.stringify({ at: new Date().toISOString(), list, sites }));
     };
     this.publishing = this.publishing.then(run, run).catch((err) => console.error("publishing the workspace list failed", err));
     return this.publishing;
@@ -665,6 +674,25 @@ export class Directory extends DurableObject {
   billingPlan(slug: string): { plan: PlanId; until: string | null } | null {
     const row = this.sql.exec(`SELECT status, period_end, plan FROM billing WHERE slug = ?`, slug).toArray()[0];
     return row ? planFor(paidPlan(row.plan), row.status as string, (row.period_end as string | null) ?? null) : null;
+  }
+
+  /**
+   * Set (or, with none, clear) the hostnames a workspace's site is served on. The first is canonical. A hostname
+   * belongs to one workspace at a time. Only the operator API calls this.
+   */
+  async setSiteHosts(slug: string, hosts: string[]): Promise<string[]> {
+    if (!this.workspace(slug)) throw new DirectoryError(`no workspace ${slug}`);
+    const clean = [...new Set(hosts.map((h) => h.trim().toLowerCase().replace(/\.$/, "")).filter(Boolean))];
+    if (clean.length > SITE_HOSTS_MAX) throw new DirectoryError(`a site has at most ${SITE_HOSTS_MAX} hostnames`);
+    for (const host of clean) {
+      if (!validSiteHost(host)) throw new DirectoryError(`"${host}" isn't a hostname`);
+      const taken = this.workspaces().find((w) => w.slug !== slug && w.siteHosts.includes(host));
+      if (taken) throw new DirectoryError(`${host} is already ${taken.slug}'s site`);
+    }
+    this.sql.exec(`UPDATE workspaces SET site_hosts = ? WHERE slug = ?`, clean.length ? JSON.stringify(clean) : null, slug);
+    this.markDirty();
+    await this.publish();
+    return clean;
   }
 
   async setSuspended(slug: string, suspended: boolean) {
@@ -1730,6 +1758,15 @@ export class Directory extends DurableObject {
   }
 }
 
+function siteHostsOf(v: unknown): string[] {
+  try {
+    const hosts: unknown = typeof v === "string" ? JSON.parse(v) : [];
+    return Array.isArray(hosts) ? hosts.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function toWorkspace(r: Record<string, SqlStorageValue>): WorkspaceRecord {
   return {
     slug: r.slug as string,
@@ -1741,6 +1778,7 @@ function toWorkspace(r: Record<string, SqlStorageValue>): WorkspaceRecord {
     statsAt: (r.stats_at as string | null) ?? null,
     job: r.job ? (JSON.parse(r.job as string) as WorkspaceJob) : null,
     jobError: r.job_error ? (JSON.parse(r.job_error as string) as { message: string; at: string }) : null,
+    siteHosts: siteHostsOf(r.site_hosts),
   };
 }
 

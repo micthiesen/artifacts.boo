@@ -15,6 +15,7 @@ so they need no account.
   - `"shortlist"`: help someone choose between real options (clinics, products, plans): one `<Shortlist>` with prices dated and every caveat inside its option, not in page-long prose.
   - `"findings"`: an audit or review (performance, cost, CI, security, what to fix): one `<Findings>`; ship status lives in its data file (`artifact_patch_data`), never in a hand-written Callout or "Done" table.
   - `"proposal"`: a plan or design someone must choose on before you build it: evidence, options and plan, with every ask a `Decision` on the page, and a `Log` of what happened once it's decided.
+  - `"post"`: a post or page for the workspace's public site (`artifact_list` shows `site` when it has one): one prose `index.mdx` whose title and description become the post's; its owner publishes it from the page, and no tool can.
   - `"tracker"`: a page scheduled runs keep up toward one goal (a search, a watch, an errand): status with an `AsOf`, what waits on the reader as Decisions, leads in a Table, a `Log` per run, one save per run.
 
 ## Files

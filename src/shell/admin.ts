@@ -20,6 +20,8 @@ type Workspace = {
   job: Job | null;
   /** Self-serve: who made it. */
   createdBy: string | null;
+  /** Hostnames its site is served on (the first canonical); empty when it has no site. */
+  siteHosts: string[];
   billing: { status: string; periodEnd: string | null; payerEmail: string | null; subscriptionId: string | null; plan: PaidPlanId } | null;
 };
 type OpsEvent = { id: number; at: string; kind: string; slug: string | null; message: string; detail: Record<string, unknown> | null };
@@ -337,6 +339,38 @@ function render() {
           const who = email.value.trim();
           return act(() => api(`/api/admin/workspaces/${w.slug}/members`, { body: { email: who, role: "admin" } }), `${who} is now an admin of ${w.slug}.`, [adminKey]);
         }), `Add or replace an admin of ${w.slug}`),
+      ),
+    );
+    // The workspace's site: the hostnames it is served on. Each also needs its DNS record and Worker route,
+    // which the deploy makes from SITE_DOMAINS (docs/DEPLOY.md).
+    const siteKey = `site-${w.slug}`;
+    const attached = w.siteHosts ?? [];
+    const hosts = kept(
+      h("input", { type: "text", value: attached.join(", "), placeholder: "example.com, www.example.com", autocomplete: "off", spellcheck: "false", "aria-label": `Site hostnames for ${w.slug}` }) as HTMLInputElement,
+      siteKey,
+    );
+    card.append(
+      h(
+        "div",
+        { class: "admin-row" },
+        h("span", { class: "muted small" }, "Site:"),
+        attached.length ? h("a", { class: "small", href: `https://${attached[0]}/` }, attached.join(", ")) : h("span", { class: "muted small" }, "none"),
+      ),
+      h(
+        "div",
+        { class: "row" },
+        hosts,
+        named(btn("Set site hostnames", () => {
+          const list = hosts.value.split(/[\s,]+/).filter(Boolean);
+          if (!list.length && attached.length && !confirm(`Take ${w.slug}'s site off ${attached.join(", ")}? What it has published stays recorded and comes back when a hostname is attached again.`)) return;
+          return act(
+            () => api(`/api/admin/workspaces/${w.slug}/site`, { body: { hosts: list } }),
+            list.length
+              ? `${w.slug}'s site is served on ${list[0]}${list.length > 1 ? ` (${list.slice(1).join(", ")} redirect to it)` : ""}. Each hostname also needs its DNS record and route: SITE_DOMAINS at deploy.`
+              : `${w.slug} has no site now.`,
+            [siteKey],
+          );
+        }), `Set the site hostnames of ${w.slug}`),
       ),
     );
     sections.push(card);

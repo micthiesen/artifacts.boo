@@ -26,6 +26,8 @@ await build({ ...common, entryPoints: ["src/shell/me.ts"], outfile: "dist/kit/st
 await build({ ...common, entryPoints: ["src/shell/login.ts"], outfile: "dist/kit/static/login.js", platform: "browser" });
 await build({ ...common, entryPoints: ["src/shell/settings.ts"], outfile: "dist/kit/static/settings.js", platform: "browser" });
 await build({ ...common, entryPoints: ["src/shell/admin.ts"], outfile: "dist/kit/static/admin.js", platform: "browser" });
+// A site's post page: the published frame and nothing of the workspace.
+await build({ ...common, entryPoints: ["src/shell/site.ts"], outfile: "dist/kit/static/site.js", platform: "browser" });
 await build({ ...common, entryPoints: ["src/shell/layout-check.ts"], outfile: "dist/kit/static/layout-check.js", platform: "browser" });
 await build({ ...common, entryPoints: ["src/shell/forms.ts"], outfile: "dist/kit/static/forms.js", platform: "browser" });
 // Listen's speech worker, on the shell's origin. scripts/build-tts.ts has put the model, voice, tokenizer and

@@ -1,6 +1,7 @@
 // Phone-width layout check (390 px) of every page against a deployed Worker,
 // in a throwaway workspace: fails on anything that sticks out sideways.
-// Usage: bun spikes/e2e-layout.ts   (reads DOMAIN and OPERATOR_TOKEN from .env; STAGE=<name> for a stage)
+// Usage: bun spikes/e2e-layout.ts   (reads DOMAIN and OPERATOR_TOKEN from .env; STAGE=<name> for a stage;
+// SITE_HOST=<a test hostname in the stage's SITE_DOMAINS> also measures a site's home page and a post)
 import { apex, call, check, cookieFor, finish, operator, origin, owner, setup, slug } from "./e2e-lib.ts";
 
 await setup();
@@ -60,6 +61,24 @@ const pages: [string, string, string | undefined][] = [
   ["artifact (guest)", `${origin}/a/${id}`, guestHere],
   ["comments drawer with reactions", `${origin}/a/${id}#thread=${thread?.id}`, ownerHere],
 ];
+// A site's public pages, when the stage has a test hostname for one: the home page and a post with wide things in it.
+const siteHost = process.env.SITE_HOST;
+if (siteHost) {
+  await operator(`/workspaces/${slug}/site`, { hosts: [siteHost] });
+  const fence = "```";
+  const wide = `<Summary>${long}</Summary>\n\nA paragraph with averyveryverylongwordthatcannotbreakanywhereonaphonescreenwithoutsomehelpfromthepage and a [link](https://example.com/a/very/long/address/that/keeps/going/and/going/and/going).\n\n| One | Two | Three | Four | Five | Six |\n|---|---|---|---|---|---|\n| ${long} | b | c | d | e | f |\n\n${fence}\nconst line = "a line of code that is much wider than a phone and must scroll inside its own box, not the page";\n${fence}\n`;
+  const post = await call("artifact_create", { title: long, description: long, files: { "index.mdx": wide }, notify: false });
+  const postId = post.structuredContent?.id as string;
+  const published = await fetch(`${origin}/api/a/${postId}/site`, {
+    method: "POST",
+    headers: { Cookie: ownerHere, Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "publish", version: 1, kind: "post", slug: "layout" }),
+  });
+  check("a post for the site's layout", published.status === 200, await published.text());
+  // The hostname starts answering when the routing list reaches the edge, within about a minute.
+  for (let i = 0; i < 40 && (await fetch(`https://${siteHost}/posts/layout/`)).status !== 200; i++) await Bun.sleep(3000);
+  pages.push(["site home", `https://${siteHost}/`, undefined], ["site post", `https://${siteHost}/posts/layout/`, undefined], ["artifact with the Site controls (owner)", `${origin}/a/${postId}`, ownerHere]);
+}
 // The pricing page exists only while billing is on.
 if ((await fetch(`${apex}/pricing`)).status === 200) {
   // On Free, settings offers each paid plan; a plan chosen on the pricing page is carried by "your workspaces".
@@ -80,4 +99,5 @@ for (const [name, url, cookie] of pages) {
     console.log(`  screenshot: ${file}`);
   }
 }
+if (siteHost) await operator(`/workspaces/${slug}/site`, { hosts: [] });
 await finish();

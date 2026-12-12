@@ -26,6 +26,7 @@ links, OAuth consent, Web Push keys).
 | `BILLING`, `CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET`, `CREEM_PRODUCT_ID` | Optional: paid plans through Creem. Off unless `BILLING=on`; see docs/BILLING.md for turning it on. `CREEM_PRODUCT_ID` is the Team product |
 | `CREEM_PERSONAL_PRODUCT_ID` | Optional: the Personal product in Creem. Unset, Personal isn't offered anywhere (pricing page, settings, checkout) and Team works as before |
 | `SUPPORT_AUTO_RESOLVE_DAYS` | Optional: days a released fix waits for the person's answer before its support request resolves by itself. 7 unless set; see docs/SUPPORT.md |
+| `SITE_DOMAINS` | Optional: comma-separated hostnames that serve workspaces' sites (see Sites below), each in a zone on the same account. The deploy makes each one a proxied DNS record and a Worker route |
 | `SELF_SERVE` | Optional: `on` lets anyone signed in make one Free workspace from "Your workspaces". Off unless set. Free workspaces are capped at 300 saved changes a day (each runs a render check), which bounds what one can cost |
 
 ## Deploy and first workspace
@@ -41,6 +42,40 @@ settings page, where each member also finds the MCP URL for their agent.
 Other stages (`alchemy deploy --stage <name>`) serve the apex at
 `<stage>.<domain>` and workspaces at `<slug>--<stage>.<domain>`, reusing prod's
 wildcard DNS record, so deploy prod first.
+
+## Sites
+
+A workspace's site (docs/DESIGN.md, "Sites") is served on hostnames of its
+own. Attaching one takes two steps, in this order:
+
+1. **DNS and route.** Add the hostname to `SITE_DOMAINS` in `.env` and
+   deploy. Its zone must be on the same Cloudflare account, and the deploy
+   token needs DNS and Workers Routes edit on that zone too. The deploy
+   creates a proxied `AAAA 100::` record for the hostname and a
+   `<hostname>/*` route to the Worker. It refuses to take over a record
+   that already exists: delete the hostname's old `A`, `AAAA` or `CNAME`
+   record first, or, when the hostname is another Worker's or a Pages
+   project's custom domain, remove it there, which deletes its record (the
+   site is down between that and the deploy; a minute or two), or run the deploy with `--adopt` after checking nothing else
+   uses the record. Until step 2 the hostname answers 404.
+2. **Which workspace.** In the operator console, type the hostnames into
+   the workspace's "Site hostnames" row, or
+   `POST /api/admin/workspaces/<slug>/site {"hosts": ["example.com", "www.example.com"]}`.
+The same call can name the site, so it never shows the workspace's name
+first: add any of `"title"`, `"description"` and `"author"` (only what is
+given changes).
+   The first is the site's address; the others redirect to it. An empty
+   list takes the site down and keeps what was published for when a
+   hostname is attached again. Routing picks the change up within a minute.
+
+Then a workspace admin sets the site's title and description in workspace
+settings, and artifact owners publish from each artifact's Manage menu.
+Removing a hostname for good: clear it in the console, take it out of
+`SITE_DOMAINS` and deploy (which deletes its record and route).
+
+Another stage takes `SITE_DOMAINS` from the environment as given, so give
+a stage a hostname of its own and never one prod serves:
+`SITE_DOMAINS=site-test.example.com bunx alchemy deploy --stage site`.
 
 ## Operating
 
@@ -74,4 +109,5 @@ the dashboard (Notifications → Add).
 
 - `bun run test` and `bun run typecheck` locally.
 - `bun run e2e` and `bun spikes/e2e-collab.ts` against the deployment (`STAGE=<name>` for another stage).
+- `bun spikes/e2e-site.ts` publishes to a site and reads it as a visitor. It needs a stage deployed with a test hostname in `SITE_DOMAINS`, named to the script as `SITE_HOST`: `STAGE=site SITE_HOST=site-test.example.com bun spikes/e2e-site.ts`. With `SITE_HOST` set, `e2e-layout.ts` also measures a site's home page and a post.
 - `bun spikes/e2e-layout.ts` loads every page at phone width (390 px) in Browser Run and fails on anything that sticks out sideways. Run it after UI changes. Each makes a throwaway workspace and deletes it afterwards; the second waits about a minute for a notification alarm. New Worker code can take a minute to reach every edge location, so wait that long after a deploy.

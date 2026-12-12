@@ -36,6 +36,17 @@ test("reads blocks in order, summarises tables and figures, skips code and contr
   expect(document.querySelector("h1")!.getAttribute("data-speak-i")).toBe("0");
 });
 
+test("a folded section reads as its summary; opened, its content follows", () => {
+  document.body.innerHTML = `<div id="root"><p>Before.</p>
+    <details><summary>How it was measured</summary><p>Folded away.</p><table><tbody><tr><td>1</td></tr></tbody></table></details>
+    <details open><summary>Open already</summary><p>On the page.</p></details>
+    <div>An app <details><summary>More</summary>bare folded text</details></div></div>`;
+  const read = () => collectSpeech(document.getElementById("root")!).units.map((u) => u.text);
+  expect(read()).toEqual(["Before.", "How it was measured.", "Open already.", "On the page.", "An app. More."]);
+  document.querySelector("details")!.open = true;
+  expect(read()).toEqual(["Before.", "How it was measured.", "Folded away.", "A table of 1 row.", "Open already.", "On the page.", "An app. More."]);
+});
+
 test("each spoken character maps back to the page, so a word can be marked", async () => {
   const { wordRange } = await import("./speak.ts");
   document.body.innerHTML = `<div id="root"><p>Costs   <strong>$420</strong> a month</p><div data-speak="stat"><div>Fixed cost</div><div><span>$0</span></div></div></div>`;

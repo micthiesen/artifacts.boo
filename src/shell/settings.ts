@@ -5,6 +5,7 @@
 // so what you typed stays put; a successful one reloads and re-renders.
 
 import { PAID_PLANS, PLANS, type PaidPlanId } from "../worker/plans.ts";
+import { PRODUCT } from "../shared/brand.ts";
 
 type Settings = {
   workspace: { slug: string; name: string; url: string };
@@ -26,6 +27,8 @@ type Settings = {
   } | null;
   /** You made this workspace yourself, so you can delete it. */
   canDelete: boolean;
+  /** The workspace's site, once whoever runs this deployment has attached a domain: where it is and what it is called. */
+  site: { hosts: string[]; url: string; title: string; description: string; author: string; credit: boolean } | null;
   plan: {
     id: string;
     label: string;
@@ -763,6 +766,7 @@ function render(opts: { keepTyped?: boolean } = {}) {
         h("div", { class: "row" }, name, btn("Rename", () => act(() => api("/api/settings/name", { body: { name: name.value } }), "Renamed."))),
       ),
     );
+    if (data.site) sections.push(siteSection(data.site));
     if (data.billing && data.plan.id !== "free") sections.push(billingSection(data.billing));
     sections.push(exportSection());
     if (data.canDelete) sections.push(...deleteSection());
@@ -795,6 +799,43 @@ function render(opts: { keepTyped?: boolean } = {}) {
     (choice ?? document.getElementById("plan-and-billing"))?.scrollIntoView({ block: "center" });
     choice?.focus({ preventScroll: true });
   }
+}
+
+/** The workspace's site: what it is called on its own domain. Publishing happens on each artifact's page. */
+function siteSection(site: NonNullable<Settings["site"]>) {
+  const field = (label: string, name: string, value: string, max: number, hint?: string) => {
+    const input = h("input", { type: "text", name, value, maxlength: String(max), autocomplete: "off" }) as HTMLInputElement;
+    return { input, row: h("label", {}, h("span", {}, label), input, ...(hint ? [h("span", { class: "muted small" }, hint)] : [])) };
+  };
+  const title = field("Title", "site-title", site.title, 120);
+  const description = field("Description", "site-description", site.description, 300, "A sentence under the title on the home page, and the feed's description.");
+  const author = field("Author", "site-author", site.author, 120, "Named on posts for search engines and feed readers. Optional.");
+  const credit = h("input", { type: "checkbox", name: "site-credit" }) as HTMLInputElement;
+  credit.checked = site.credit;
+  const [canonical, ...others] = site.hosts;
+  const redirects = others.length ? ` (${others.join(", ")} redirect${others.length === 1 ? "s" : ""} to it)` : "";
+  return h(
+    "section",
+    { class: "card-section" },
+    h("h2", {}, "Site"),
+    h("p", { class: "muted" }, "What you publish from an artifact's Manage panel is served at ", h("a", { href: site.url, target: "_blank", rel: "noopener" }, canonical), ". Only people publish; agents can't."),
+    h(
+      "div",
+      { class: "site-form" },
+      title.row,
+      description.row,
+      author.row,
+      h("label", { class: "check" }, credit, h("span", {}, `Show “Made with ${PRODUCT}” in the footer`)),
+      h("p", { class: "muted small" }, `Domain: ${canonical}${redirects}. Whoever runs this deployment attaches and changes it.`),
+      h(
+        "div",
+        { class: "row" },
+        btn("Save", () =>
+          act(() => api("/api/settings/site", { body: { title: title.input.value, description: description.input.value, author: author.input.value, credit: credit.checked } }), "Site saved."),
+        ),
+      ),
+    ),
+  );
 }
 
 /** Adds someone or changes their role; the server says which it was and whether it emailed them. */

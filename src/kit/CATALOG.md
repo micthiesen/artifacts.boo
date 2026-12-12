@@ -70,7 +70,7 @@ Primitives
 - `Input`, `Textarea`, `Label`, `Select({options: (string|{value,label})[], value?, defaultValue?, onValueChange?, placeholder?})`. `Input`, `Textarea` and `Select` fill their container's width, in a flex row too (put one in a `w-44` wrapper to size it); a `Label` sits on its own line above its control, so `space-y-1.5` or `flex flex-col gap-1.5` spaces them. Give the control an `id` and the label `htmlFor`.
 - `Checkbox` and `Switch({checked?, defaultChecked?, onCheckedChange?, label?})` (without `label`, pass `aria-label`); `Slider({value?, defaultValue?, min?, max?, step?, onValueChange?, "aria-label"?})`
 - `Tabs({defaultValue})` > `TabsList` > `TabsTrigger({value})`, then `TabsContent({value})`
-- `Accordion` > `AccordionItem({value})` > `AccordionTrigger` + `AccordionContent`
+- `Accordion` > `AccordionItem({value})` > `AccordionTrigger` + `AccordionContent`. For one fold of optional detail in a document, a plain `<details><summary>…</summary>…</details>` is styled, works with the keyboard, and Listen reads it once open.
 - `Dialog` > `DialogTrigger` (`render={<Button/>}` to restyle) + `DialogContent` > `DialogHeader` > `DialogTitle`, `DialogDescription`, then `DialogFooter`, `DialogClose`
 - `Popover` > `PopoverTrigger` + `PopoverContent({side?, align?})`; `Tooltip({content, side?})` wraps one element; it's a hover extra that phones never show, so nothing people need goes only in a tooltip
 - `Progress({value, max?, label?})`, `Separator`, `Avatar({email?|name?, src?, size?})` (a person is a small ghost in their own colour with their initials; with `src`, a round photo), `AvatarGroup({emails})` (a row of them), `Kbd`, `Skeleton`, `ScrollArea`

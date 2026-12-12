@@ -19,7 +19,7 @@ const ASSET_VERSION = typeof __ASSET_VERSION__ === "string" ? __ASSET_VERSION__ 
 /** This deployment's build, as support cases and error reports record it. */
 export const APP_VERSION = ASSET_VERSION;
 const kit = (file: string, version = ASSET_VERSION) => `${KIT}/${file}?v=${version}`;
-const asset = (path: string) => `${path}?v=${ASSET_VERSION}`;
+export const asset = (path: string) => `${path}?v=${ASSET_VERSION}`;
 
 function kitImports(version: string): Record<string, string> {
   return {
@@ -71,11 +71,11 @@ export const shellCsp = (apex: string) => csp({ apex });
 // Declared inline so the very first paint is dark: without it the browser shows
 // its white default canvas until the stylesheet arrives, and a frame that is
 // still "light" inside the dark shell gets an opaque white backdrop.
-const DARK_HEAD = `<meta name="color-scheme" content="dark">
+export const DARK_HEAD = `<meta name="color-scheme" content="dark">
 <style>html{background:oklch(0.155 0.014 262)}</style>`;
 
 /** shell.css's faces, fetched with the stylesheet instead of after it: the same URLs, so they share one cache entry each. */
-const INTER_PRELOAD = `<link rel="preload" href="/kit/v1/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+export const INTER_PRELOAD = `<link rel="preload" href="/kit/v1/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/kit/v1/fonts/fraunces-latin-soft-normal.woff2" as="font" type="font/woff2" crossorigin>`;
 
 function page(title: string, body: string, init: ResponseInit = {}, head = ""): Response {
@@ -117,7 +117,7 @@ export { PRODUCT };
 export type Brand = { name: string; home: string; apex: string; sounds?: SoundsCookie; colour?: number };
 
 /** The ghost logo: logo-small.svg drawn by CSS, with a soft halo behind it. */
-const GHOST = `<span class="logo-ghost" aria-hidden="true"></span>`;
+export const GHOST = `<span class="logo-ghost" aria-hidden="true"></span>`;
 
 /** The brand's name as a title: the product's own name gets its wordmark. */
 function brandName(brand: Brand): string {
@@ -774,6 +774,7 @@ export function policyPage(kind: PolicyKind, brand: Brand, contact: string, paid
 <h2>Who can see what</h2>
 <ul>
 <li>An artifact is visible to its owner, the admins of its workspace, and the people, domains or workspace it's shared with; a public artifact to anyone with its link.</li>
+<li>A workspace with a site of its own publishes the artifacts its owners choose there: the published version of each is public and search engines may index it. Its comments, later drafts and who has read it stay in the workspace.</li>
 <li>Workspace admins can see and manage every artifact in their workspace and its member list.</li>
 <li>An artifact's owner, its workspace's admins and their agents can see who has opened it while signed in, which version each person last saw and when. Visits through a public link without signing in aren't recorded.</li>
 <li>People signed in to an artifact see who else is viewing it at the same time, by name or email address. Someone on a public link without signing in sees nobody, and isn't shown.</li>
@@ -1106,7 +1107,7 @@ export function frameCsp(origin: string, sandbox = true): string {
  */
 export const DEMO_FRAME_CSP = cspFor({ kit: "'self'", assets: "", ancestors: "'self'", sandbox: true });
 
-function cspFor({ kit, assets, ancestors, sandbox }: { kit: string; assets: string; ancestors: string; sandbox: boolean }): string {
+export function cspFor({ kit, assets, ancestors, sandbox }: { kit: string; assets: string; ancestors: string; sandbox: boolean }): string {
   return [
     // The render checker opens frames top-level with no cookies; Browser Run
     // doesn't run module scripts from an opaque origin, so check mode is the
@@ -1128,7 +1129,7 @@ function cspFor({ kit, assets, ancestors, sandbox }: { kit: string; assets: stri
   ].join("; ");
 }
 
-export function frameDocument(origin: string, meta: ArtifactMeta, build: Build, check = false, assets: Record<string, string> = {}): Response {
+export function frameDocument(origin: string, meta: Pick<ArtifactMeta, "id" | "version" | "title">, build: Build, check = false, assets: Record<string, string> = {}, site?: FrameBoot["site"]): Response {
   const boot: FrameBoot = {
     artifactId: meta.id,
     version: meta.version,
@@ -1137,6 +1138,7 @@ export function frameDocument(origin: string, meta: ArtifactMeta, build: Build, 
     title: meta.title,
     ...(check ? { check: true } : {}),
     ...(Object.keys(assets).length ? { assets } : {}),
+    ...(site ? { site } : {}),
   };
   const html = frameHtml(boot, build);
   return new Response(html, {

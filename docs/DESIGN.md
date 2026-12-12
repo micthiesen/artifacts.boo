@@ -167,6 +167,83 @@ The number of workspaces is unbounded. If one artifact ever needs thousands of
 simultaneous writers, its live state moves to its own Durable Object; until
 then that is deliberately not built.
 
+## Sites
+
+A workspace can have one site: its published artifacts on a domain of its
+own, in the product's look, for anyone to read. It is for a person or team
+whose agents draft posts and who wants to review and publish them from a
+phone. A workspace without a site domain has no site, and nothing about it
+changes.
+
+**Publishing is a person's act.** An artifact is published as a post
+(`/posts/<slug>/`) or a page (`/<slug>/`) by its owner or a workspace
+admin, signed in, from the artifact's own page: one same-origin request
+with their session (`POST /api/a/<id>/site`). No MCP tool, agent token,
+OAuth grant, presigned link or operator call can publish, republish or
+unpublish, and the request names the version the person was looking at, so
+a save that lands in between is refused instead of going out unread. Agents
+are told the site state of every artifact and that the owner publishes.
+What an agent can do is suggest: `artifact_update` takes the kind, address
+and date it proposes for an artifact's first publish (`site_proposals`),
+checked like a publish request, and the owner's publish form opens filled
+in with them, because an address typed on a phone is where mistakes happen
+and it is permanent. A suggestion publishes and reserves nothing, the
+publish request doesn't read it, and it goes at the first publish; after
+that the tool refuses one.
+
+**Publishing pins a version.** The published row (`site_posts`) keeps its
+own copy of that version's compiled page, files, title, description, shared
+state (without the keys that carry people's emails) and uploaded files
+(`site_assets`). The site reads only those copies, so a later save or
+upload is a draft that cannot reach the site until someone publishes again,
+and the draft keeps its own sharing. The address is permanent once
+published: unpublishing takes the page down (the address answers 404 and
+leaves the feed and sitemap) and keeps the address for that artifact;
+archiving unpublishes, and deleting frees the address.
+
+**The site domain is public, anonymous and read-only.** It serves the home
+page, posts and pages, their uploaded files, a preview image, the RSS feed,
+the sitemap, `robots.txt`, the frame of the published version and the
+kit's static files, and nothing else: no sign-in, session cookie, API, MCP,
+comments, presence, viewers or activity. Hostnames are in the routing list
+in KV beside the workspaces, so a hostname nobody attached never reaches
+the directory or a workspace; extra hostnames redirect to the first. A
+suspended workspace's site answers 404. The site's pages are the second
+place search engines are welcome (`X-Robots-Tag: all`), with a canonical
+address, link-preview tags and article data on each.
+
+**Readers without scripts get the same article.** At publish, Browser Run
+renders the pinned version once more and the sanitized article is stored
+(the screenshot from the same visit is the link-preview image). The
+sanitizer (`src/worker/site.ts`) keeps a short list of elements and
+attributes, removes every element it doesn't know together with its
+content (so text a parser reads raw, as in `xmp` or `noembed`, is never
+written out as markup), escapes brackets in all text, and then rebuilds
+the result from only the tags it writes itself, storing nothing if any
+other tag is left: the page is this site's own origin, so the copy must not
+depend on one parser agreeing with another. Ids in it carry a prefix
+(`h-`), so no heading can stand in for a part of the post page, and the
+page shows the stored article whenever its frame can't start. A plain
+`<details>` keeps everything in it, folded or not. The post
+page carries it in the document for crawlers, feed readers and no-script
+browsers; with scripts on, the live sandboxed frame takes its place before
+anything paints. The capture counts as one of the workspace's render checks
+for the day. When no slot is free or it fails, publishing still succeeds and
+the workspace's alarm retries (after a minute, ten minutes, an hour); until
+then the page shows the frame only and the feed item has no body.
+
+**Cost follows readers.** Every site view reads the workspace's Durable
+Object; nothing is cached at the edge yet, and nothing runs while nobody
+reads. Edge caching of published pages is the first thing to add if a site
+gets real traffic.
+
+A site's hostnames are attached by the operator (the deploy makes each
+hostname's DNS record and route from `SITE_DOMAINS`, and the operator API
+or console says which workspace it serves; docs/DEPLOY.md). Workspace
+admins set the site's title, description, author and whether the footer
+credits the product. Not built: attaching a domain yourself, more than one
+site per workspace, themes, and scheduled publishing.
+
 ## Plans and pricing
 
 A workspace pays, and guests never need a plan. There are three plans
@@ -199,8 +276,9 @@ each release becomes Apache 2.0 after two years.
 
 ## Deliberately not built yet
 
-Billing, turning on self-serve signup, SSO/SCIM, custom domains per workspace,
-custom roles and groups (sharing with `@domain` or the whole workspace covers
+Billing, turning on self-serve signup, SSO/SCIM, custom domains for the
+workspace itself (a site has one: see Sites) and attaching a site domain
+without the operator, custom roles and groups (sharing with `@domain` or the whole workspace covers
 most of it), audit-log export (the activity log already records the events)
 and R2 storage for large assets (only needed once files over the 2 MB SQLite
 row limit are).

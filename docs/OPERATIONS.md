@@ -105,8 +105,8 @@ assistant's workflow are described in [SUPPORT.md](SUPPORT.md).
 ## A workspace is abusive
 
 1. Open the reported artifact, and if it's real, **Suspend** the workspace
-   in the operator console: its pages stop opening and its agents stop
-   working.
+   in the operator console: its pages stop opening, its agents stop
+   working and its site, if it has one, answers 404.
 2. Download its export for the record (`bun scripts/export.ts <slug>`).
 3. If it pays, cancel the subscription in Creem first, then **Delete**
    (the console refuses while a subscription is live; the API takes

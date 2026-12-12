@@ -4,7 +4,7 @@
 // OAuth authorization server and MCP resource.
 import { soundsCookieScope } from "../shared/sound.ts";
 import { OAuthProvider, AuthorizationError, CimdFetchError, getOAuthApi, type OAuthHelpers, type OAuthProviderOptions } from "@cloudflare/workers-oauth-provider";
-import { handleMcp, runOwnerTool, type Ctx } from "./mcp.ts";
+import { ASSET_MAX_BYTES, handleMcp, runOwnerTool, type Ctx } from "./mcp.ts";
 import {
   adminPage,
   consentPage,
@@ -62,6 +62,8 @@ import {
 } from "./session.ts";
 import { personKey, validSlug, WORKSPACE_LIST_KEY, type DirectoryApi, type WorkspaceRecord, type WorkspaceRole } from "./directory.ts";
 import type { HubApi, Workspace } from "./hub.ts";
+import { RESERVED_PAGE_SLUGS, feedXml, sitePath, sitemapXml, validSiteHost } from "./site.ts";
+import { siteFrameDocument, siteHead, siteHomePage, siteMissingPage, sitePostPage } from "./site-pages.ts";
 import type { Directory } from "./directory.ts";
 import type { Role } from "../shared/protocol.ts";
 
@@ -126,6 +128,8 @@ const WORKSPACE_CACHE_MS = 30_000;
 const MISSING_CACHE_MS = 5_000;
 const WORKSPACE_CACHE_MAX = 2000;
 const NONCE_COOKIE = "__Host-art_login";
+/** What Add images takes (the page re-encodes to WebP or JPEG; the rest are for a browser that can't). */
+const UPLOAD_TYPES = new Set(["image/webp", "image/jpeg", "image/png", "image/gif", "image/avif"]);
 /** Set on the apex when someone answers "Not now" to saving a passkey; the offer returns when it lapses. */
 export const PASSKEY_LATER_COOKIE = "art_passkey_later";
 
@@ -148,6 +152,9 @@ export default {
     else {
       // Unknown hosts stop here, so a random subdomain never wakes a Durable Object.
       const slug = slugOf(url.hostname, env);
+      // A workspace's own domain: public, read-only, and nothing to do with sessions (so none is read or renewed).
+      const site = url.hostname.endsWith(env.WORKSPACE_SUFFIX) ? null : await siteFor(env, url.hostname);
+      if (site) return await siteRoute(request, url, env, site);
       const signingIn = url.pathname === "/login" || url.pathname.startsWith("/s/") || Boolean(readCookie(request, SESSION_COOKIE));
       const record = slug ? await workspaceRecord(env, slug, ctx, signingIn) : null;
       response = record
@@ -365,7 +372,8 @@ function apexBrand(env: Env): Brand {
 }
 
 type Routable = Pick<WorkspaceRecord, "slug" | "name" | "suspended">;
-type WorkspaceList = { at: string; list: Record<string, { name: string; suspended: boolean }> };
+/** `sites`: site domains by hostname (absent in a list written before sites existed). */
+type WorkspaceList = { at: string; list: Record<string, { name: string; suspended: boolean }>; sites?: Record<string, { slug: string; canonical: string }> };
 /** KV is edge-cached this long; a missing slug is trusted only once the list is older than that plus a margin. */
 const LIST_CACHE_S = 30;
 const LIST_SETTLE_MS = (LIST_CACHE_S + 90) * 1000;
@@ -391,11 +399,7 @@ async function workspaceRecord(env: Env, slug: string, ctx?: ExecutionContext, v
     workspaceCache.set(slug, { record, at: Date.now() });
     return record;
   };
-  if (!listCache || Date.now() - listCache.at > LIST_CACHE_S * 1000) {
-    const value = (await env.OAUTH_KV.get<WorkspaceList>(WORKSPACE_LIST_KEY, { type: "json", cacheTtl: LIST_CACHE_S }).catch(() => null)) ?? null;
-    listCache = { value, at: Date.now() };
-  }
-  const listed = listCache.value;
+  const listed = await routingList(env);
   const entry = listed && Object.hasOwn(listed.list, slug) ? listed.list[slug] : null;
   if (entry) return remember({ slug, ...entry });
   // Our copy of the list can be a minute behind; a just-made workspace would 404. Only a browser that's signing
@@ -407,6 +411,28 @@ async function workspaceRecord(env: Env, slug: string, ctx?: ExecutionContext, v
   }
   const record = await directory(env).workspace(slug);
   return remember(record ? { slug, name: record.name, suspended: record.suspended } : null);
+}
+
+/** The routing list from KV, reused for half a minute per isolate. */
+async function routingList(env: Env): Promise<WorkspaceList | null> {
+  if (!listCache || Date.now() - listCache.at > LIST_CACHE_S * 1000) {
+    const value = (await env.OAUTH_KV.get<WorkspaceList>(WORKSPACE_LIST_KEY, { type: "json", cacheTtl: LIST_CACHE_S }).catch(() => null)) ?? null;
+    listCache = { value, at: Date.now() };
+  }
+  return listCache.value;
+}
+
+type SiteRoute = { slug: string; canonical: string; suspended: boolean };
+
+/**
+ * The site a hostname serves, from the routing list alone: a hostname nobody attached costs one cached KV read
+ * and never reaches the directory or a workspace. A domain shows up here within a minute of being attached.
+ */
+async function siteFor(env: Env, hostname: string): Promise<SiteRoute | null> {
+  const listed = await routingList(env);
+  const entry = listed?.sites && Object.hasOwn(listed.sites, hostname) ? listed.sites[hostname] : null;
+  const workspace = entry && Object.hasOwn(listed!.list, entry.slug) ? listed!.list[entry.slug] : null;
+  return entry && workspace ? { slug: entry.slug, canonical: entry.canonical, suspended: workspace.suspended } : null;
 }
 
 /** After a change to the workspace list: forget this isolate's copies (the directory has republished). */
@@ -600,16 +626,23 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
 
   const frame = /^\/frame\/([a-z0-9]+)$/.exec(path);
   if (frame) {
-    const claims = await verifyToken<{ id: string; w: string; c?: boolean; j?: string }>(env.SESSION_SECRET, "frame", url.searchParams.get("t"));
+    const claims = await verifyToken<{ id: string; w: string; c?: boolean; j?: string; s?: boolean }>(env.SESSION_SECRET, "frame", url.searchParams.get("t"));
     if (!claims || claims.id !== frame[1] || claims.w !== slug) return new Response("frame link expired; reload the page", { status: 403 });
     // A render check's frame runs without the sandbox, so its link works once (and only with its one-time id).
     if (claims.c && (!claims.j || !(await hub.spendToken(`check:${claims.j}`, claims.exp * 1000)))) {
       return new Response("this check link was already used", { status: 403 });
     }
-    const result = await hub.build(frame[1]);
-    if (!result) return new Response("not found", { status: 404 });
     // Asset URLs reuse this frame's token; it also authorizes /asset/ reads.
     const token = url.searchParams.get("t")!;
+    // The capture of a published version's static copy (site.ts): the copy on the site, whatever was saved since.
+    if (claims.s) {
+      const pinned = claims.c ? await hub.siteFrame(frame[1]) : null;
+      if (!pinned) return new Response("not found", { status: 404 });
+      const files = Object.fromEntries(pinned.assets.map((p) => [p, `/asset/${frame[1]}/${p}?t=${encodeURIComponent(token)}`]));
+      return frameDocument(url.origin, { id: frame[1], version: pinned.entry.version, title: pinned.entry.title }, pinned.build, true, files, siteHead(pinned.entry));
+    }
+    const result = await hub.build(frame[1]);
+    if (!result) return new Response("not found", { status: 404 });
     const assets = Object.fromEntries(
       (await hub.assets(frame[1])).map((a) => [a.path, `/asset/${frame[1]}/${a.path}?t=${encodeURIComponent(token)}`]),
     );
@@ -620,9 +653,9 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
 
   const asset = /^\/asset\/([a-z0-9]+)\/(assets\/[A-Za-z0-9_./-]+)$/.exec(path);
   if (asset) {
-    const claims = await verifyToken<{ id: string; w: string }>(env.SESSION_SECRET, "frame", url.searchParams.get("t"));
+    const claims = await verifyToken<{ id: string; w: string; s?: boolean }>(env.SESSION_SECRET, "frame", url.searchParams.get("t"));
     if (!claims || claims.id !== asset[1] || claims.w !== slug) return new Response("asset link expired; reload the page", { status: 403 });
-    const file = await hub.asset(asset[1], asset[2]);
+    const file = claims.s ? await hub.siteAsset({ id: asset[1] }, asset[2]) : await hub.asset(asset[1], asset[2]);
     if (!file) return new Response("not found", { status: 404 });
     return new Response(file.data, {
       headers: {
@@ -693,7 +726,7 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
       if (body?.message) await hub.recordError(id, here.email, String(body.message).slice(0, 2000), body.stack ? String(body.stack).slice(0, 4000) : undefined);
       return new Response(null, { status: 204 });
     }
-    const { meta, visit, member, backlinks, linkTitles, colours } = opened as Extract<typeof opened, { meta: unknown }>;
+    const { meta, visit, member, backlinks, linkTitles, colours, site, siteSignIn } = opened as Extract<typeof opened, { meta: unknown }>;
     if (here.email && colours[here.email] !== undefined) brand.colour = colours[here.email];
     const token = await signToken(env.SESSION_SECRET, "frame", FRAME_TTL, { id, e: here.email, w: slug });
     const conversation = slug === SUPPORT_SLUG ? await caseConversation(env, hub, id) : undefined;
@@ -713,6 +746,8 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
         scoped,
         colours,
         ...(meta.archivedAt ? { archivedAt: meta.archivedAt } : {}),
+        ...(site ? { site } : {}),
+        ...(siteSignIn ? { siteSignIn } : {}),
         ...(conversation ? { conversation } : {}),
         ...(visit ? { since: visit.since, readSeq: visit.readSeq, watch: visit.watch, ...(scoped ? {} : { pinned: visit.pinned }) } : {}),
       },
@@ -723,6 +758,100 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
   }
 
   return messagePage("Not found", "There's nothing here.", 404, undefined, brand);
+}
+
+/**
+ * A workspace's site on its own domain: anonymous and read-only. It serves the home page, published posts and
+ * pages (with their frame, uploaded files and preview image), the feed, the sitemap and robots.txt, and nothing
+ * else: no sign-in, API, MCP, workspace page or sync socket exists on this host, and no cookie is read or set.
+ * Everything comes from what was copied when a person published, so no address here can reach a draft.
+ */
+async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute): Promise<Response> {
+  const finish = (res: Response) => {
+    try {
+      // The one place search engines are welcome besides the apex's public pages.
+      if (!res.headers.has("X-Robots-Tag")) res.headers.set("X-Robots-Tag", "all");
+      // Only this hostname: its subdomains aren't ours to speak for.
+      res.headers.set("Strict-Transport-Security", "max-age=31536000");
+      if (!res.headers.has("X-Content-Type-Options")) res.headers.set("X-Content-Type-Options", "nosniff");
+    } catch {
+      // immutable headers (redirects)
+    }
+    return res;
+  };
+  const moved = (to: string) => finish(new Response(null, { status: 301, headers: { Location: to } }));
+  const apex = apexOrigin(env);
+  const missing = () => finish(siteMissingPage());
+  if (url.hostname !== site.canonical) return moved(`https://${site.canonical}${url.pathname}${url.search}`);
+  if (request.method !== "GET" && request.method !== "HEAD") return finish(new Response("method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }));
+  if (site.suspended) return missing();
+  const path = url.pathname;
+  const origin = url.origin;
+  const hub = workspaceHub(env, site.slug);
+  try {
+    if (path === "/robots.txt") {
+      return finish(new Response(`User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" } }));
+    }
+    // Addresses the site answered at before it moved here.
+    if (path === "/archive" || path === "/archive/" || path === "/posts" || path === "/posts/") return moved(`${origin}/`);
+    if (path === "/sitemap-index.xml") return moved(`${origin}/sitemap.xml`);
+    if (path === "/") {
+      const index = await hub.siteIndex();
+      return index ? finish(siteHomePage(origin, apex, index)) : missing();
+    }
+    if (path === "/feed.xml") {
+      const feed = await hub.siteFeed();
+      if (!feed) return missing();
+      return finish(new Response(feedXml(origin, feed.settings, feed.posts), { headers: { "Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "public, max-age=300" } }));
+    }
+    if (path === "/sitemap.xml") {
+      const index = await hub.siteIndex();
+      if (!index) return missing();
+      return finish(new Response(sitemapXml(origin, [...index.posts, ...index.pages]), { headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=300" } }));
+    }
+    const frame = /^\/frame\/(a[a-z0-9]{12})$/.exec(path);
+    if (frame) {
+      // Only the published version, named exactly: any other number is not found.
+      const version = /^\d{1,9}$/.test(url.searchParams.get("v") ?? "") ? Number(url.searchParams.get("v")) : null;
+      const pinned = version === null ? null : await hub.siteFrame(frame[1], version);
+      return pinned ? finish(siteFrameDocument(origin, pinned.entry, pinned.build, pinned.assets)) : finish(new Response("not found", { status: 404 }));
+    }
+    const image = /^\/og\/(a[a-z0-9]{12})\.jpg$/.exec(path);
+    if (image) {
+      const bytes = await hub.siteImage(image[1]);
+      if (!bytes) return finish(new Response("not found", { status: 404 }));
+      return finish(new Response(bytes, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400" } }));
+    }
+    const at = /^\/(posts\/)?([a-z0-9]+(?:-[a-z0-9]+)*)(\/(assets\/[A-Za-z0-9_][A-Za-z0-9_.\/-]*)?)?$/.exec(path);
+    if (!at || (!at[1] && RESERVED_PAGE_SLUGS.has(at[2]))) return missing();
+    const kind = at[1] ? "post" : "page";
+    const slug = at[2];
+    // One address per page: the form without the slash moves to the one with it.
+    if (!at[3]) return moved(`${origin}${sitePath(kind, slug)}${url.search}`);
+    if (at[4]) {
+      if (at[4].includes("..")) return finish(new Response("not found", { status: 404 }));
+      const file = await hub.siteAsset({ kind, slug }, at[4]);
+      if (!file) return finish(new Response("not found", { status: 404 }));
+      return finish(
+        new Response(file.data, {
+          headers: {
+            "Content-Type": file.contentType,
+            // SVGs and HTML can't run script or reach anything when opened directly.
+            "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            "X-Content-Type-Options": "nosniff",
+            // Publishing again may replace a file under the same name.
+            "Cache-Control": "public, max-age=300",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+          },
+        }),
+      );
+    }
+    const page = await hub.sitePage(kind, slug);
+    return page ? finish(sitePostPage(origin, apex, page)) : missing();
+  } catch (err) {
+    console.error(err);
+    return finish(new Response("Something went wrong. Try again in a moment.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }));
+  }
 }
 
 /**
@@ -1579,6 +1708,7 @@ async function revokeGrants(env: Env, origin: string, slug: string, email: strin
  * Workspace settings (session cookie, members only, same-origin JSON):
  * - GET    /api/settings                 workspace, you, members, tokens, connected apps, approved hosts, MCP URL
  * - POST   /api/settings/name {name}     rename (admin)
+ * - POST   /api/settings/site {title?, description?, author?, credit?}   the site's settings, when it has a domain (admin)
  * - POST   /api/settings/members {email, role|null}   add, change or remove (admin)
  * - POST   /api/settings/tokens {label}  new agent token for you (returned once)
  * - DELETE /api/settings/tokens/<id>     revoke (yours, or any as admin)
@@ -1586,6 +1716,12 @@ async function revokeGrants(env: Env, origin: string, slug: string, email: strin
  * - POST   /api/settings/hosts {host, allowed}   approve or revoke a live-data host (admin)
  * - POST   /api/settings/join {domain, allowed}  add or remove an auto-join email domain (admin)
  */
+/** The site as workspace settings shows it; null when no domain is attached (then there is no site to set up). */
+async function siteSettingsView(hub: HubApi) {
+  const hosts = await hub.siteHosts();
+  return hosts.length ? { hosts, url: `https://${hosts[0]}/`, ...(await hub.siteSettings()) } : null;
+}
+
 async function settingsApi(request: Request, url: URL, env: Env, hub: HubApi, viewer: Viewer, slug: string): Promise<Response> {
   const email = viewer.email;
   if (!email) return Response.json({ error: "sign in first" }, { status: 401 });
@@ -1621,7 +1757,15 @@ async function settingsApi(request: Request, url: URL, env: Env, hub: HubApi, vi
         plan: await hub.plan(),
         billing: admin || yours ? billing : null,
         canDelete: admin && (await ownWorkspace(env, slug, email)),
+        site: await siteSettingsView(hub),
       });
+    }
+    // The workspace's site (when the operator has attached a domain): what it's called and who writes it.
+    if (path === "/api/settings/site" && request.method === "POST") {
+      if (!admin) return adminOnly();
+      const body = await jsonBody(request);
+      await hub.setSiteSettings({ title: body.title, description: body.description, author: body.author, credit: body.credit });
+      return Response.json({ site: await siteSettingsView(hub) });
     }
     // Self-serve: whoever made the workspace can hand it to another admin, who can then delete it.
     if (path === "/api/settings/owner" && request.method === "POST") {
@@ -1854,6 +1998,8 @@ async function settingsApi(request: Request, url: URL, env: Env, hub: HubApi, vi
  * Owner menu API (session cookie, same-origin JSON), for the artifact's owner and workspace admins:
  * - GET  /api/a/<id>               overview: meta, shares, history, errors, sources, assets, approved hosts, readers
  * - POST /api/a/<id>/<tool>        one of the owner-menu MCP tools, with the same arguments
+ * - POST /api/a/<id>/site {action: "publish", version, kind?, slug?, date?} | {action: "unpublish"}   the workspace's site (people only)
+ * - POST /api/a/<id>/upload?name=   add an image (its bytes as the body); the name never replaces a file already there
  * - POST /api/hosts {host, allowed} approve or revoke a live-data host (workspace admins)
  */
 async function ownerApi(request: Request, url: URL, env: Env, hub: HubApi, viewer: Viewer, slug: string): Promise<Response> {
@@ -1876,10 +2022,37 @@ async function ownerApi(request: Request, url: URL, env: Env, hub: HubApi, viewe
   if (!action && request.method === "GET") {
     const meta = await hub.meta(id);
     if (!meta) return Response.json({ error: "not found" }, { status: 404 });
-    const [history, errors, sources, assets, hosts, readers] = await Promise.all([
-      hub.history(id), hub.errors(id), hub.sources(id), hub.assets(id), hub.allowedHosts(), hub.readers(id),
+    const [history, errors, sources, assets, hosts, readers, site] = await Promise.all([
+      hub.history(id), hub.errors(id), hub.sources(id), hub.assets(id), hub.allowedHosts(), hub.readers(id), hub.siteOverview(id),
     ]);
-    return Response.json({ meta, history, errors, sources, assets, hosts, readers });
+    return Response.json({ meta, history, errors, sources, assets, hosts, readers, site });
+  }
+  // Publishing to the workspace's site is a person's decision, made here and nowhere else: this route needs a
+  // signed-in owner or admin on the artifact's own page (a presigned-link session never gets this far, and the
+  // request must come from this origin). It is not one of the agent's tools, and no token or operator call reaches it.
+  if (action === "site" && request.method === "POST") {
+    const body = await jsonBody(request);
+    try {
+      if (body.action === "unpublish") return Response.json({ ok: true, site: await hub.siteUnpublish(id, viewer.email) });
+      if (body.action !== "publish") return Response.json({ error: 'action is "publish" or "unpublish"' }, { status: 400 });
+      return Response.json({ ok: true, ...(await hub.sitePublish(id, viewer.email, { version: body.version, kind: body.kind, slug: body.slug, date: body.date }, url.origin)) });
+    } catch (err) {
+      return await failure(err, env, request);
+    }
+  }
+  // Add images: one file per request, its bytes as the body (the page has already resized and re-encoded it).
+  if (action === "upload" && request.method === "POST") {
+    const type = (request.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!UPLOAD_TYPES.has(type)) return Response.json({ error: "only JPEG, PNG, WebP, GIF or AVIF images" }, { status: 400 });
+    if (Number(request.headers.get("Content-Length") ?? 0) > ASSET_MAX_BYTES) return Response.json({ error: `the file is over the ${ASSET_MAX_BYTES / 1024 / 1024} MB limit` }, { status: 413 });
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (!bytes.byteLength) return Response.json({ error: "the file is empty" }, { status: 400 });
+    if (bytes.byteLength > ASSET_MAX_BYTES) return Response.json({ error: `the file is over the ${ASSET_MAX_BYTES / 1024 / 1024} MB limit` }, { status: 413 });
+    try {
+      return Response.json({ ok: true, ...(await hub.uploadAsset(id, viewer.email, String(url.searchParams.get("name") ?? "image").slice(0, 200), type, bytes)) });
+    } catch (err) {
+      return await failure(err, env, request);
+    }
   }
   if (action && request.method === "POST") {
     const r = await runOwnerTool(action, { ...(await jsonBody(request)), id }, ctx);
@@ -2100,6 +2273,7 @@ async function accountApi(request: Request, url: URL, env: Env, viewer: Viewer):
  * - POST   /api/admin/workspaces/<slug>/tokens {email}   an agent token for a member
  * - DELETE /api/admin/workspaces/<slug>/tokens {id, email}   revoke one
  * - POST   /api/admin/session {email, host}              a session cookie value for the apex or a workspace host
+ * - POST   /api/admin/workspaces/<slug>/site {hosts, title?, description?, author?}   the hostnames its site is served on (first canonical; [] clears), and optionally what the site is called
  * The last two exist for end-to-end checks and only accept test addresses
  * (example.com/.org/.net, .test, .invalid), so they can't act as a real person.
  */
@@ -2143,7 +2317,8 @@ async function operatorApi(request: Request, url: URL, env: Env, viewer: Viewer,
       } catch {
         return Response.json({ error: "url must be a URL" }, { status: 400 });
       }
-      if (target.protocol !== "https:" || (target.hostname !== env.APEX_HOST && !target.hostname.endsWith(env.WORKSPACE_SUFFIX))) {
+      const ours = target.hostname === env.APEX_HOST || target.hostname.endsWith(env.WORKSPACE_SUFFIX) || Boolean(await siteFor(env, target.hostname));
+      if (target.protocol !== "https:" || !ours) {
         return Response.json({ error: "only this site's own pages" }, { status: 400 });
       }
       const cookie = typeof body.cookie === "string" && /^[\w-]+=/.test(body.cookie) ? { name: body.cookie.split("=")[0], value: body.cookie.slice(body.cookie.indexOf("=") + 1) } : undefined;
@@ -2264,6 +2439,31 @@ async function operatorApi(request: Request, url: URL, env: Env, viewer: Viewer,
     if (action === "hosts" && request.method === "POST") {
       if (typeof body.allowed !== "boolean") return Response.json({ error: "allowed must be true or false" }, { status: 400 });
       return Response.json({ hosts: await hub.setHostAllowed(String(body.host ?? ""), body.allowed) });
+    }
+    // The workspace's site: the hostnames it is served on (the first canonical, the rest redirect to it); none
+    // clears it. Each hostname also needs its DNS record and Worker route (SITE_DOMAINS, see docs/DEPLOY.md).
+    if (action === "site" && request.method === "POST") {
+      if (!Array.isArray(body.hosts) || body.hosts.some((h) => typeof h !== "string")) return Response.json({ error: "hosts must be a list of hostnames (empty to clear)" }, { status: 400 });
+      const wanted = (body.hosts as string[]).map((h) => h.trim().toLowerCase().replace(/\.$/, "")).filter(Boolean);
+      for (const host of wanted) {
+        if (!validSiteHost(host)) return Response.json({ error: `"${host}" isn't a hostname` }, { status: 400 });
+        // Our own hostnames are the apex and the workspaces; a site is a domain of its own.
+        if (host === env.APEX_HOST || host === `www.${env.APEX_HOST}` || host.endsWith(`.${env.APEX_HOST}`) || host.endsWith(env.WORKSPACE_SUFFIX)) {
+          return Response.json({ error: `${host} is one of this service's own hostnames` }, { status: 400 });
+        }
+      }
+      // What the site is called can be set with its domain, so it never shows a default. Only what is given changes.
+      const named = Object.fromEntries((["title", "description", "author"] as const).filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+      for (const [k, v] of Object.entries(named)) {
+        if (typeof v !== "string") return Response.json({ error: `${k} must be text` }, { status: 400 });
+      }
+      if (Object.keys(named).length && !wanted.length) return Response.json({ error: "a site with no hostname has nothing to name" }, { status: 400 });
+      if (typeof named.title === "string" && !named.title.trim()) return Response.json({ error: "the site needs a title" }, { status: 400 });
+      const hosts = await dir.setSiteHosts(slug, wanted);
+      await hub.setSiteHosts(hosts);
+      forgetWorkspaces();
+      const site = hosts.length ? (Object.keys(named).length ? await hub.setSiteSettings(named) : await hub.siteSettings()) : null;
+      return Response.json({ hosts, url: hosts.length ? `https://${hosts[0]}/` : null, ...(site ? { site } : {}) });
     }
     if (action === "job" && request.method === "DELETE") {
       await hub.cancelJob();

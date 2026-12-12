@@ -115,6 +115,13 @@ function visible(el: Element): boolean {
   return !el.matches(SKIP) && getComputedStyle(el).display !== "none";
 }
 
+/** What of an element is on the page: a folded <details> shows its summary and nothing else. */
+function shown(el: Element): Iterable<Node> {
+  if (el.tagName !== "DETAILS" || (el as HTMLDetailsElement).open) return el.childNodes;
+  const summary = el.querySelector(":scope > summary");
+  return summary ? [summary] : [];
+}
+
 /** Appends an element's readable text, skipping what Listen never reads, with blocks separated by pauses. */
 function into(b: Spoken, el: Element) {
   const walk = (node: Node) => {
@@ -123,7 +130,7 @@ function into(b: Spoken, el: Element) {
     const block = node !== el && isBlockish(node);
     if (block) b.pause();
     if (node.tagName === "BR") b.add(" ");
-    for (const child of node.childNodes) walk(child);
+    for (const child of shown(node)) walk(child);
     if (block) b.pause();
   };
   walk(el);
@@ -167,6 +174,11 @@ function walk(el: Element) {
   if (!visible(el)) return;
   const kind = el.getAttribute("data-speak");
   const tag = el.tagName;
+  // A folded section reads as its summary. Opening one while listening collects the page again (speakMode).
+  if (tag === "DETAILS" && !(el as HTMLDetailsElement).open) {
+    for (const summary of shown(el)) walk(summary as Element);
+    return;
+  }
   if (kind === "stat") {
     // Label, value, delta and hint, each a separate phrase.
     const b = new Spoken();
@@ -452,6 +464,12 @@ function firstWord(i: number): Range | null {
 /** Tells the shell (once per collection) that the page changed under the reading, so it collects again. */
 let notify: ((msg: FrameMessage) => void) | null = null;
 let staleSent = false;
+/** A section was folded or opened: what there is to read changed. */
+function onToggle(e: Event) {
+  if (staleSent || !notify || (e.target as Element | null)?.tagName !== "DETAILS") return;
+  staleSent = true;
+  notify({ t: "speak:stale" });
+}
 function checkStale(i: number) {
   const unit = units[i];
   if (staleSent || !unit || !notify) return;
@@ -504,6 +522,7 @@ export function speakMode(on: boolean, send: (msg: FrameMessage) => void) {
   removeEventListener("keydown", userKey);
   removeEventListener("pointerdown", userPress);
   removeEventListener("scroll", onScroll, true);
+  document.removeEventListener("toggle", onToggle, true);
   const already = document.documentElement.hasAttribute("data-listening");
   document.documentElement.toggleAttribute("data-listening", on);
   if (!on) {
@@ -532,6 +551,8 @@ export function speakMode(on: boolean, send: (msg: FrameMessage) => void) {
   addEventListener("pointerdown", userPress, { passive: true });
   // Scrollbar drags and anything else that scrolls by hand (capture: inner scrolling areas too).
   addEventListener("scroll", onScroll, { capture: true, passive: true });
+  // toggle doesn't bubble.
+  document.addEventListener("toggle", onToggle, true);
   tapping = (e) => {
     const target = e.target as Element | null;
     if (!target || target.closest("a,button,input,textarea,select,label,summary,[role='button'],[role='tab'],[role='checkbox']")) return;

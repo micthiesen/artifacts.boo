@@ -19,6 +19,7 @@ import { createDrawer } from "./threads.ts";
 import { conversationView, readReply } from "./conversation.ts";
 import { showSince } from "./since.ts";
 import { mountArchiveBar } from "./archive.ts";
+import { mountSiteBar, mountSiteSignIn } from "./site-publish.ts";
 import { setPinned } from "./pins.ts";
 import { rememberColours, whoColor } from "../shared/who.ts";
 import { cue, move, shown } from "../shared/motion.ts";
@@ -88,9 +89,13 @@ if (meSlot && boot.viewer.email) {
     });
     // Archive and unarchive from the Manage panel or the archived bar; each tells the other.
     const bar = mountArchiveBar(boot.artifactId, boot.archivedAt ?? null, true, () => panel?.reload());
-    panel = initOwnerMenu(boot, avatar, (at) => bar.set(at), { isAdmin: boot.admin });
+    // Where the workspace has a site: a bar when the page on screen is newer than the published one. It and
+    // the panel's Site tab tell each other what they did.
+    const siteBar = boot.site ? mountSiteBar(boot.artifactId, boot.version, boot.site.state, () => panel?.reload()) : null;
+    panel = initOwnerMenu(boot, avatar, (at) => bar.set(at), { isAdmin: boot.admin, onSite: (state) => siteBar?.set(state) });
   } else {
     mountAccountMenu(meSlot, boot.viewer.email, { ...common, copyLink: async () => location.href, copyLabel: "Copy page link" });
+    if (boot.siteSignIn) mountSiteSignIn();
   }
 }
 

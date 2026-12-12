@@ -4,6 +4,7 @@
 export const DATA_TABLES = [
   "members", "tokens", "grants", "allowed_hosts", "join_domains", "removed_members", "artifacts", "files", "history", "blobs", "builds", "shares", "state", "errors",
   "checks", "assets", "sources", "events", "threads", "comments", "reactions", "watches", "seen", "outbox", "pins", "watch_defaults",
+  "site_settings", "site_posts", "site_assets", "site_proposals",
 ];
 // blobs comes after files and history: a backup isn't a point-in-time snapshot,
 // and contents written meanwhile are then still included.

@@ -106,6 +106,34 @@
 }
 
 
+/* A plain <details> written in a document: the way to fold optional detail away. A quiet box whose summary is a
+   control at reading size, with its marker always showing (nothing here depends on hover). Its focus ring is the
+   base one above. Components that use <details> give it classes and their own look. Outside the layers, so the
+   spacing of the first and last thing inside wins over that thing's own margins. */
+details:not([class]) {
+  margin-block: 1.5rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+details:not([class]) > summary {
+  padding-block: 0.25rem;
+  border-radius: 0.25rem;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1.5;
+  font-weight: 500;
+}
+details:not([class]) > summary::marker {
+  color: color-mix(in oklab, var(--primary) 70%, transparent);
+}
+details:not([class]) > summary + * {
+  margin-top: 0.5rem;
+}
+details:not([class]) > :last-child:not(summary) {
+  margin-bottom: 0.375rem;
+}
+
 @keyframes art-indeterminate {
   from {
     transform: translateX(-100%);

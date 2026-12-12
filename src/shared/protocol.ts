@@ -95,8 +95,8 @@ export type ShellMessage =
   | { t: "threads"; threads: { id: string; anchor: Anchor | null; active?: boolean }[]; canComment: boolean }
   /** Scroll a thread's anchor into view and flash it. */
   | { t: "focus"; thread: string }
-  /** Scroll to a section: an element id or a heading's slug (the page's URL #fragment). */
-  | { t: "scroll"; target: string }
+  /** Scroll to a section: an element id or a heading's slug (the page's URL #fragment). `or` is a second name to try when the page has nothing by the first. */
+  | { t: "scroll"; target: string; or?: string }
   /** Mark blocks that changed since the viewer's last visit (empty clears). */
   | { t: "changes"; blocks: string[] }
   | { t: "print"; title: string; meta: string }
@@ -232,6 +232,8 @@ export type FrameBoot = {
   check?: boolean;
   /** Uploaded files by path ("assets/logo.png") -> short-lived URL. */
   assets?: Record<string, string>;
+  /** On its workspace's site (and in the capture of its static copy): a Markdown page opens with its title, and a post with its date. */
+  site?: { date?: string };
 };
 
 export const SHARED_VALUE_MAX_BYTES = 64 * 1024;
@@ -255,6 +257,10 @@ export type ShellBoot = {
   pinned?: boolean;
   /** Set when the owner archived the artifact. */
   archivedAt?: string;
+  /** Owners and admins, when the workspace has a site: where this artifact stands on it. */
+  site?: SiteOverview;
+  /** The viewer came by a sign-in link and could publish the draft on screen once signed in with their email. */
+  siteSignIn?: boolean;
   /** Origin of the apex, where account settings live. */
   apex: string;
   backlinks?: Backlink[];
@@ -276,6 +282,59 @@ export type ShellBoot = {
 };
 
 export type WatchLevel = "all" | "participating" | "mute";
+
+/** What the artifact page's Site controls start from: the site's address, this artifact's place on it, and what a first publish would use. */
+export type SiteOverview = { url: string; state: SiteState | null; suggested: { slug: string; date: string }; proposal?: SiteProposal };
+
+/**
+ * What an agent suggested for an artifact's first publish. It publishes nothing: the publish dialog starts
+ * from it, and the person there confirms or changes it. Gone once the artifact has an address.
+ */
+export type SiteProposal = { kind?: SiteKind; slug?: string; date?: string };
+
+/** What a site's post page starts from (src/worker/site-pages.ts, src/shell/site.ts). */
+export type SiteBoot = {
+  artifactId: string;
+  title: string;
+  version: number;
+  frameUrl: string;
+  /** The apex, where Listen's voice is fetched from. */
+  apex: string;
+  /** Shared state as it was when the page was published, without anyone's answers. */
+  shared: Record<string, JsonValue>;
+  /** Published artifacts' addresses by id, so links between them stay on the site. */
+  links: Record<string, string>;
+};
+
+/** A published artifact is a post (/posts/<slug>/) or a page (/<slug>/) of its workspace's site. */
+export type SiteKind = "post" | "page";
+
+/**
+ * What every id in a stored article starts with ("h-setup" for a heading the page calls "setup"). The post
+ * page's own ids never start with it, so nothing an article contains can stand in for a part of the page.
+ */
+export const ARTICLE_ID_PREFIX = "h-";
+
+/** Where an artifact stands on its workspace's site, as its owner (and their agent) sees it. */
+export type SiteState = {
+  kind: SiteKind;
+  slug: string;
+  /** False once unpublished: the address stays this artifact's, but nothing is served there. */
+  live: boolean;
+  url: string;
+  /** The version on the site (or the last one that was, once unpublished). */
+  version: number;
+  /** First published, date only (YYYY-MM-DD). */
+  date: string;
+  publishedAt: string;
+  title: string;
+  description: string;
+  /** The artifact has a newer version, title or description than the one on the site. */
+  unpublishedChanges: boolean;
+  /** The static copy for readers without JavaScript and for feeds: saved, on its way, or given up on (with why). */
+  staticCopy: "saved" | "pending" | "failed";
+  staticNote?: string;
+};
 
 /** An open artifact that links to this one, newest change first. */
 export type Backlink = { id: string; title: string; description?: string; updatedAt?: string };

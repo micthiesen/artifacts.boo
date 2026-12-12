@@ -1228,3 +1228,113 @@ select.input, select.om-select, .profile select {
   font: inherit; cursor: pointer; transition: background-color var(--motion-fast);
 }
 .keys-help-off:hover, .keys-help-off:active { background: var(--secondary); }
+
+/* ---- A workspace's site (src/worker/site-pages.ts, src/shell/site.ts) ----------------
+   Public pages on the site's own domain: a home page of ruled rows, and a slim shell around a published page. */
+.site-home { padding-top: 4rem; }
+.site-lede { margin: -.75rem 0 2rem; max-width: 36rem; color: var(--muted-fg); font-size: 16px; line-height: 1.6; }
+.site-when { color: var(--muted-fg); font-size: 13px; font-variant-numeric: tabular-nums; }
+.site-list .desc { -webkit-line-clamp: 3; }
+.site-footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1.25rem;
+  max-width: 46rem; margin: 0 auto; padding: 0 1.25rem 2.5rem; font-size: 13px;
+}
+.site-footer nav { display: flex; flex-wrap: wrap; gap: 0 1.1rem; min-width: 0; }
+/* Tall enough to tap; the text itself stays small. */
+.site-footer a { display: inline-flex; align-items: center; gap: .45rem; min-height: 2rem; color: var(--muted-fg); transition: color var(--motion-fast); }
+.site-footer a:hover, .site-footer a:active { color: var(--fg); text-decoration: none; }
+.site-credit .logo-ghost { width: 15px; height: 16px; }
+.site-credit .logo-ghost::before { display: none; }
+@media (max-width: 560px) {
+  .site-home { padding-top: 2.5rem; }
+  .site-footer { padding-left: 1rem; padding-right: 1rem; }
+}
+
+/* A published page. Without scripts it is the stored article, and the page scrolls as a whole. */
+.site-shell { height: auto; min-height: 100%; }
+.site-bar .title { font-family: var(--font-display); font-variation-settings: "SOFT" 100; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.site-main { flex: 1 0 auto; min-height: 0; display: flex; flex-direction: column; }
+.site-shell .workspace { display: block; flex: 1 0 auto; }
+.site-shell .frame-host { display: none; }
+.site-shell .site-footer { flex: none; width: 100%; }
+/* With scripts the frame takes the article's place, in the same one-screen layout as an artifact's own page.
+   Where the browser can say scripts run, that is settled before the first paint, so the article never
+   flashes; site.ts sets .live for browsers that can't, and .no-frame when the frame doesn't start. */
+@media (scripting: enabled) {
+  .site-shell:not(.no-frame) { height: 100%; min-height: 0; }
+  .site-shell:not(.no-frame) .site-main { flex: 1 1 0; }
+  .site-shell:not(.no-frame) .workspace { display: flex; flex: 1 1 0; }
+  .site-shell:not(.no-frame) .frame-host { display: block; }
+  .site-shell:not(.no-frame) .site-static { display: none; }
+  .site-shell:not(.no-frame) .site-footer { max-width: none; margin: 0; padding: .15rem 1rem calc(.15rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+}
+.site-shell.live { height: 100%; min-height: 0; }
+.site-shell.live .site-main { flex: 1 1 0; }
+.site-shell.live .workspace { display: flex; flex: 1 1 0; }
+.site-shell.live .frame-host { display: block; }
+.site-shell.live .site-static { display: none; }
+.site-shell.live .site-footer { max-width: none; margin: 0; padding: .15rem 1rem calc(.15rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+
+/* The stored article: plain reading type, and nothing wider than the page. */
+.site-static { width: 100%; padding-top: 2.5rem; font-size: 16px; line-height: 1.65; overflow-wrap: break-word; }
+.site-static h1, .site-static h2, .site-static h3, .site-static h4 { font-family: var(--font-display); font-variation-settings: "SOFT" 100; line-height: 1.2; letter-spacing: -.01em; }
+.site-static h1 { font-size: 2rem; margin: 0 0 1rem; }
+.site-static h2 { font-size: 1.4rem; margin: 2.25rem 0 .6rem; }
+.site-static h3 { font-size: 1.15rem; margin: 1.75rem 0 .5rem; }
+.site-static h4 { font-size: 1rem; margin: 1.5rem 0 .4rem; }
+.site-static p, .site-static ul, .site-static ol { margin: 0 0 1rem; }
+/* Boxes the page drew (a summary, a callout) arrive as plain wrappers: keep them apart from what follows. */
+.site-static div + * { margin-top: 1rem; }
+.site-static li { margin: .25rem 0; }
+.site-static li a, .site-static td a, .site-static figcaption a { text-decoration: underline; text-decoration-thickness: from-font; text-underline-offset: 3px; }
+.site-static img, .site-static video { display: block; max-width: 100%; height: auto; border-radius: var(--radius); }
+.site-static figure { margin: 1.75rem 0; }
+.site-static figcaption { margin-top: .5rem; color: var(--muted-fg); font-size: 13.5px; }
+.site-static pre { margin: 0 0 1rem; padding: .8rem 1rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); font-size: 13.5px; line-height: 1.55; }
+.site-static code, .site-static kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+.site-static pre code { font-size: inherit; }
+/* A wide table scrolls inside itself. */
+.site-static table { display: block; max-width: 100%; margin: 0 0 1rem; overflow-x: auto; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.site-static th, .site-static td { padding: .45rem .75rem .45rem 0; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.site-static th { color: var(--muted-fg); font-weight: 600; }
+.site-static blockquote { margin: 0 0 1rem; padding-left: 1rem; border-left: 2px solid var(--border); color: var(--muted-fg); }
+.site-static hr { margin: 2rem 0; border: 0; border-top: 1px solid var(--border); }
+.site-static details { margin: 0 0 1rem; padding: .5rem 1rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.site-static summary { padding: .25rem 0; border-radius: .25rem; cursor: pointer; font-weight: 600; }
+.site-static summary + * { margin-top: .5rem; }
+.site-static details > :last-child:not(summary) { margin-bottom: .375rem; }
+@media print {
+  .site-footer { display: none !important; }
+}
+
+/* The page on screen is newer than the one on the site (site-publish.ts): a quiet bar, like the archived one. */
+.unpublished-bar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .75rem; padding: .3rem 1rem;
+  border-bottom: 1px solid var(--border); background: color-mix(in oklab, var(--primary) 7%, var(--bg)); color: var(--muted-fg); font-size: 13.5px;
+}
+.unpublished-bar[hidden] { display: none; }
+.unpublished-bar.error .unpublished-text { color: var(--negative); }
+.unpublished-text { min-width: 0; overflow-wrap: anywhere; }
+/* Tall enough to tap on a phone. */
+.unpublished-bar button, .unpublished-bar a { display: inline-flex; align-items: center; min-height: 2rem; padding: 0 .15rem; border: 0; background: none; color: var(--primary); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; }
+.unpublished-bar button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.unpublished-bar button:disabled { opacity: .55; cursor: default; text-decoration: none; }
+@media print {
+  .unpublished-bar { display: none !important; }
+}
+/* The Manage panel's Site tab. */
+.om-site-state { margin: 0; overflow-wrap: anywhere; }
+.om-site-address { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-width: 0; }
+.om-site-address .input { flex: 1 1 13rem; }
+.om-site-prefix { min-width: 0; color: var(--muted-fg); font-size: 13.5px; overflow-wrap: anywhere; }
+.om-site-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .2rem .75rem; margin: .35rem 0; font-size: 13.5px; }
+.om-site-meta dt { color: var(--muted-fg); }
+.om-site-meta dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Workspace settings: the Site section's fields, one under the other. */
+.site-form { display: grid; gap: .8rem; max-width: 34rem; }
+.site-form label { display: grid; gap: .3rem; min-width: 0; font-size: 14px; font-weight: 550; }
+.site-form label .small { font-weight: 400; }
+.site-form label.check { display: flex; align-items: center; gap: .6rem; min-height: 2rem; font-weight: 400; cursor: pointer; }
+.site-form input[type=checkbox] { flex: none; width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--primary); }
+.site-form p { margin: 0; }

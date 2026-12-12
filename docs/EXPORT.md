@@ -44,6 +44,7 @@ The tables, as an agent would use them:
 | `sources`, `allowed_hosts`, `join_domains` | Live data sources and workspace settings |
 | `tokens`, `grants` | Agent tokens (hashes only, never the token) and OAuth grants |
 | `builds`, `checks`, `errors` | Compiled pages, render-check results and screenshots, and errors viewers' browsers reported |
+| `site_settings`, `site_posts`, `site_assets`, `site_proposals` | The workspace's site: its title and description; each published artifact's address, date and pinned copy (compiled page, static article, preview image as base64); the uploaded files as they were when it was published; and what an agent suggested for an unpublished artifact's first publish |
 | `outbox`, `removed_members` | Notifications waiting to go out (with comment text), and people an admin removed |
 
 Treat the file as sensitive: besides everything people wrote, a live data

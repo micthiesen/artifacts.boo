@@ -42,6 +42,22 @@ import { randomId, type DirectoryApi, type WorkspaceRole, type WorkspaceStats } 
 import { b64url, timingSafeEqual } from "./session.ts";
 import { DATA_TABLES } from "./tables.ts";
 import {
+  FEED_ITEMS,
+  RESERVED_PAGE_SLUGS,
+  SITE_TEXT_MAX,
+  captureSite,
+  publicState,
+  sanitizeArticle,
+  sitePath,
+  slugify,
+  validDate,
+  validSiteSlug,
+  type SiteEntry,
+  type SiteKind,
+  type SiteSettings,
+  type SiteState,
+} from "./site.ts";
+import {
   backupRuns,
   createShadows,
   deletePrefix,
@@ -76,6 +92,8 @@ import {
   type Person,
   type Role,
   type SinceLastVisit,
+  type SiteOverview,
+  type SiteProposal,
   type SyncClientMessage,
   type SyncServerMessage,
   type Thread,
@@ -163,6 +181,8 @@ export type HubApi = AsyncMethods<
     | "importBegin" | "importRows" | "importEnd" | "backup" | "backups" | "restore" | "job" | "lastJobError" | "cancelJob" | "threads" | "addComment" | "endSessions" | "setFreeTeam"
     | "resolveThread" | "deleteComment" | "activity" | "visit" | "readers" | "previewInfo" | "previewImage" | "watches" | "setWatch"
     | "joinDomains" | "setJoinDomains" | "setJoinDomain" | "autoJoin" | "eventsPoll" | "eventsSubscribe" | "eventsUnsubscribe" | "plan" | "setPlan" | "requestBackup" | "setPin" | "dismissSince" | "watchDefault" | "setWatchDefault" | "visibleCount" | "setFixCheckAt" | "feedbackFacts"
+    | "uploadAsset" | "siteHosts" | "setSiteHosts" | "siteSettings" | "setSiteSettings" | "siteState" | "siteStates" | "siteOverview" | "proposeSite" | "sitePublish" | "siteUnpublish"
+    | "siteIndex" | "siteFeed" | "sitePage" | "siteFrame" | "siteAsset" | "siteImage"
   >
 > & { fetch(request: Request): Promise<Response> };
 
@@ -212,11 +232,13 @@ const TOKEN_TOUCH_MS = 3600_000;
 const MAIL_PER_DAY = 1000;
 /** Share emails one person may send a day. */
 const SHARE_MAIL_PER_PERSON = 50;
+/** Waits between attempts at a published page's static copy; after the last, the page goes without one. */
+const SITE_CAPTURE_RETRY_MS = [60_000, 10 * 60_000, 60 * 60_000];
 
 /** Tables keyed by artifact, cleared when an artifact is deleted. */
 const ARTIFACT_TABLES = [
   "blobs", "files", "history", "builds", "shares", "state", "errors", "checks", "assets", "sources", "events", "threads",
-  "comments", "reactions", "watches", "seen", "outbox", "pins",
+  "comments", "reactions", "watches", "seen", "outbox", "pins", "site_posts", "site_assets", "site_proposals",
 ];
 
 export const MIGRATIONS: Migration[] = [
@@ -361,6 +383,26 @@ export const MIGRATIONS: Migration[] = [
         PRIMARY KEY (comment_id, by, emoji));
       CREATE INDEX reactions_by_artifact ON reactions (artifact_id);
     `),
+  // The workspace's site (served on its own domain while the operator has attached one). site_posts holds, per
+  // published artifact, its address and everything a visitor is served: the published version's build, file
+  // hashes and shared state, its static article and preview image. site_assets is that version's uploaded files.
+  // A row with live = 0 was unpublished: it only keeps the address for its artifact.
+  (sql) =>
+    sql.exec(`
+      CREATE TABLE site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE site_posts (
+        artifact_id TEXT PRIMARY KEY, kind TEXT NOT NULL, slug TEXT NOT NULL, live INTEGER NOT NULL DEFAULT 1,
+        version INTEGER NOT NULL, date TEXT NOT NULL, first_at TEXT NOT NULL, published_at TEXT NOT NULL, published_by TEXT,
+        title TEXT NOT NULL, description TEXT NOT NULL, files TEXT, build TEXT, state TEXT,
+        html TEXT, html_status TEXT NOT NULL DEFAULT 'none', html_note TEXT, html_tries INTEGER NOT NULL DEFAULT 0, html_next_at INTEGER,
+        origin TEXT, og BLOB, UNIQUE (kind, slug));
+      CREATE TABLE site_assets (
+        artifact_id TEXT NOT NULL, path TEXT NOT NULL, content_type TEXT NOT NULL, data BLOB NOT NULL, bytes INTEGER NOT NULL,
+        PRIMARY KEY (artifact_id, path));
+    `),
+  // What an agent suggested for an artifact's first publish (proposeSite). The publish dialog starts from it;
+  // nothing on the site reads it, and it goes when the artifact gets its address.
+  (sql) => sql.exec(`CREATE TABLE site_proposals (artifact_id TEXT PRIMARY KEY, kind TEXT, slug TEXT, date TEXT, at TEXT NOT NULL)`),
 ];
 
 /** Links to other artifacts in this workspace, from file contents: /a/<id> (absolute or relative). */
@@ -647,7 +689,10 @@ export class Workspace extends DurableObject {
       sum(`SELECT COALESCE(SUM(${len}(content)), 0) AS n FROM blobs`) +
       sum(`SELECT COALESCE(SUM(bytes), 0) AS n FROM assets`) +
       sum(`SELECT COALESCE(SUM(${len}(value)), 0) AS n FROM state`) +
-      sum(`SELECT COALESCE(SUM(${len}(screenshot)), 0) AS n FROM checks`)
+      sum(`SELECT COALESCE(SUM(${len}(screenshot)), 0) AS n FROM checks`) +
+      // The site's copies of what is published.
+      sum(`SELECT COALESCE(SUM(bytes), 0) AS n FROM site_assets`) +
+      sum(`SELECT COALESCE(SUM(${len}(html)), 0) + COALESCE(SUM(${len}(og)), 0) AS n FROM site_posts`)
     );
   }
 
@@ -1364,7 +1409,11 @@ export class Workspace extends DurableObject {
     if (patch.description !== undefined) this.sql.exec(`UPDATE artifacts SET description = ? WHERE id = ?`, patch.description, id);
     if (patch.preview !== undefined) this.sql.exec(`UPDATE artifacts SET preview = ? WHERE id = ?`, patch.preview ? 1 : 0, id);
     // Archiving doesn't touch updated_at: it isn't a change to the content.
-    if (patch.archived === true) this.sql.exec(`UPDATE artifacts SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`, new Date().toISOString(), id);
+    if (patch.archived === true) {
+      this.sql.exec(`UPDATE artifacts SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`, new Date().toISOString(), id);
+      // An archived artifact isn't on the site; unarchiving doesn't put it back (a person publishes).
+      this.siteUnpublish(id, null, "archived");
+    }
     if (patch.archived === false) this.sql.exec(`UPDATE artifacts SET archived_at = NULL WHERE id = ?`, id);
     this.markDirty();
     return toMeta(this.sql.exec(`SELECT * FROM artifacts WHERE id = ?`, id).one());
@@ -1733,6 +1782,14 @@ export class Workspace extends DurableObject {
         await this.runCheck(id, row.version as number, next.origin as string);
       }
     });
+    await step("site copy", async () => {
+      const next = this.sql
+        .exec(`SELECT artifact_id FROM site_posts WHERE live = 1 AND html_status = 'queued' AND COALESCE(html_next_at, 0) <= ? ORDER BY html_next_at LIMIT 1`, Date.now())
+        .toArray()[0];
+      if (!next || Date.now() < this.nextCheckAt) return;
+      this.nextCheckAt = Date.now() + CHECK_SPACING_MS;
+      await this.siteCapture(next.artifact_id as string);
+    });
     await step("notifications", () => this.deliverDue());
     await step("events", () => this.deliverEvents());
     if (Number(this.setting("fix_check_at") ?? NaN) <= Date.now()) {
@@ -1786,6 +1843,8 @@ export class Workspace extends DurableObject {
     }
     const queued = this.sql.exec(`SELECT COUNT(*) AS n FROM checks WHERE status = 'queued'`).one().n as number;
     if (queued > 0) times.push(Math.max(Date.now() + CHECK_SPACING_MS, this.nextCheckAt));
+    const siteCopy = this.sql.exec(`SELECT MIN(COALESCE(html_next_at, 0)) AS t FROM site_posts WHERE live = 1 AND html_status = 'queued'`).one().t as number | null;
+    if (siteCopy !== null) times.push(Math.max(siteCopy, Date.now() + CHECK_SPACING_MS, this.nextCheckAt));
     const due = this.sql.exec(`SELECT MIN(due_at) AS t FROM outbox`).one().t as number | null;
     if (due !== null) times.push(due);
     const source = this.nextSourceAt();
@@ -1900,6 +1959,426 @@ export class Workspace extends DurableObject {
   asset(id: string, path: string): { contentType: string; data: ArrayBuffer } | null {
     const row = this.sql.exec(`SELECT content_type, data FROM assets WHERE artifact_id = ? AND path = ?`, id, path).toArray()[0];
     return row ? { contentType: row.content_type as string, data: row.data as ArrayBuffer } : null;
+  }
+
+
+  /**
+   * A file a person added from the artifact's page (Add images). Stored like artifact_asset's, under a name
+   * that never replaces a file already there, and logged, so the agent's artifact_activity says which paths
+   * arrived and from whom.
+   */
+  uploadAsset(id: string, by: string, name: string, contentType: string, data: Uint8Array): { path: string; bytes: number; contentType: string } {
+    this.requireArtifact(id);
+    const clean = name.normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "").slice(-80) || "image";
+    const dot = clean.lastIndexOf(".");
+    const stem = (dot > 0 ? clean.slice(0, dot) : clean).replace(/^[-.]+/, "") || "image";
+    const ext = dot > 0 ? clean.slice(dot).toLowerCase() : "";
+    const taken = (path: string) => this.sql.exec(`SELECT 1 FROM assets WHERE artifact_id = ? AND path = ?`, id, path).toArray().length > 0;
+    let path = `assets/${stem}${ext}`;
+    for (let n = 2; taken(path); n++) path = `assets/${stem}-${n}${ext}`;
+    const saved = this.putAsset(id, path, contentType, data);
+    this.logEvent(id, by, "asset", { path, bytes: saved.bytes, contentType });
+    return { ...saved, contentType };
+  }
+
+  // ---- site: published artifacts on the workspace's own domain ---------------------------
+  //
+  // A site exists only while the operator has attached a hostname. Publishing copies everything a visitor
+  // will be served (the build, the files' hashes, uploaded files, shared state without people's answers)
+  // into site_posts and site_assets, so nothing saved or uploaded afterwards can reach the site until a
+  // person publishes again. Only the artifact page's API calls sitePublish and siteUnpublish.
+
+  /** The hostnames this workspace's site is served on; the first is canonical. Empty: no site. */
+  siteHosts(): string[] {
+    if (!this.ready) return [];
+    try {
+      const hosts: unknown = JSON.parse(this.setting("site_hosts") ?? "[]");
+      return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** The operator API's copy of what the directory routes (it owns the list). Clearing it takes the site down; what was published stays recorded. */
+  setSiteHosts(hosts: string[]): string[] {
+    this.setSetting("site_hosts", hosts.length ? JSON.stringify(hosts) : null);
+    return this.siteHosts();
+  }
+
+  private siteOrigin(): string | null {
+    const host = this.siteHosts()[0];
+    return host ? `https://${host}` : null;
+  }
+
+  siteSettings(): SiteSettings {
+    const rows = new Map(this.sql.exec(`SELECT key, value FROM site_settings`).toArray().map((r) => [r.key as string, r.value as string]));
+    return { title: rows.get("title") ?? this.info().name, description: rows.get("description") ?? "", author: rows.get("author") ?? "", credit: rows.get("credit") !== "0" };
+  }
+
+  setSiteSettings(patch: { title?: unknown; description?: unknown; author?: unknown; credit?: unknown }): SiteSettings {
+    if (!this.siteHosts().length) throw new HubError("this workspace has no site");
+    const put = (key: string, value: string) => this.sql.exec(`INSERT INTO site_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value);
+    const text = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+    if (patch.title !== undefined) {
+      const title = text(patch.title, 120);
+      if (!title) throw new HubError("the site needs a title");
+      put("title", title);
+    }
+    if (patch.description !== undefined) put("description", text(patch.description, SITE_TEXT_MAX));
+    if (patch.author !== undefined) put("author", text(patch.author, 120));
+    if (patch.credit !== undefined) put("credit", patch.credit === false ? "0" : "1");
+    this.markDirty();
+    return this.siteSettings();
+  }
+
+  /** Where one artifact stands on the site: null when the workspace has no site or the artifact was never published. */
+  siteState(id: string): SiteState | null {
+    return this.siteStates(id)[id] ?? null;
+  }
+
+  /** The same for every artifact that has been published (or one), by id. */
+  siteStates(only?: string): Record<string, SiteState> {
+    const origin = this.siteOrigin();
+    if (!origin) return {};
+    const out: Record<string, SiteState> = {};
+    for (const r of this.sql.exec(
+      `SELECT s.artifact_id, s.kind, s.slug, s.live, s.version, s.date, s.published_at, s.title, s.description, s.html_status, s.html_note,
+         a.version AS current, a.title AS now_title, a.description AS now_description
+       FROM site_posts s JOIN artifacts a ON a.id = s.artifact_id WHERE ?1 IS NULL OR s.artifact_id = ?1`,
+      only ?? null,
+    )) {
+      const live = Boolean(r.live);
+      out[r.artifact_id as string] = {
+        kind: r.kind as SiteKind,
+        slug: r.slug as string,
+        live,
+        url: `${origin}${sitePath(r.kind as SiteKind, r.slug as string)}`,
+        version: r.version as number,
+        date: r.date as string,
+        publishedAt: r.published_at as string,
+        title: r.title as string,
+        description: r.description as string,
+        unpublishedChanges: live && ((r.current as number) > (r.version as number) || r.now_title !== r.title || r.now_description !== r.description),
+        staticCopy: r.html_status === "done" ? "saved" : r.html_status === "queued" ? "pending" : "failed",
+        ...(r.html_note ? { staticNote: r.html_note as string } : {}),
+      };
+    }
+    return out;
+  }
+
+  /** What the artifact page's Site section needs: null when the workspace has no site. */
+  siteOverview(id: string): SiteOverview | null {
+    const origin = this.siteOrigin();
+    if (!origin) return null;
+    const row = this.requireArtifact(id);
+    const state = this.siteState(id);
+    const p = state ? undefined : this.sql.exec(`SELECT kind, slug, date FROM site_proposals WHERE artifact_id = ?`, id).toArray()[0];
+    const proposal: SiteProposal | undefined = p && { ...(p.kind ? { kind: p.kind as SiteKind } : {}), ...(p.slug ? { slug: p.slug as string } : {}), ...(p.date ? { date: p.date as string } : {}) };
+    return { url: `${origin}/`, state, suggested: { slug: slugify(row.title as string), date: new Date().toISOString().slice(0, 10) }, ...(proposal ? { proposal } : {}) };
+  }
+
+  /**
+   * Keep what an agent suggests for an artifact's first publish (its kind, address or date), checked as a
+   * publish request would be. It publishes nothing and reserves nothing: the publish dialog starts from it and
+   * the person there decides, so an address someone else holds is a warning here and a refusal there. Naming
+   * nothing clears it. An artifact that has its address takes no proposal: that address never changes.
+   */
+  proposeSite(id: string, input: { kind?: unknown; slug?: unknown; date?: unknown }): { proposal: SiteProposal | null; warnings: string[] } {
+    const origin = this.siteOrigin();
+    if (!origin) throw new HubError("this workspace has no site, so there is nothing to suggest an address for");
+    this.requireArtifact(id);
+    const has = this.sql.exec(`SELECT kind, slug FROM site_posts WHERE artifact_id = ?`, id).toArray()[0];
+    if (has) {
+      throw new HubError(`this artifact already has its address, ${origin}${sitePath(has.kind as SiteKind, has.slug as string)}, which can't change; a suggestion only counts before the first publish`);
+    }
+    if (input.kind !== undefined && input.kind !== "post" && input.kind !== "page") throw new HubError('site.kind is "post" or "page"');
+    const kind = (input.kind as SiteKind | undefined) ?? null;
+    const slug = input.slug === undefined ? null : String(input.slug).trim();
+    const date = input.date === undefined ? null : String(input.date);
+    if (slug !== null && !validSiteSlug(slug)) throw new HubError("an address uses lowercase letters, digits and single hyphens (like my-post), at most 80 characters");
+    if (slug !== null && kind === "page" && RESERVED_PAGE_SLUGS.has(slug)) throw new HubError(`/${slug}/ is used by the site itself; pick another address`);
+    if (date !== null && !validDate(date)) throw new HubError("the date is a day, written YYYY-MM-DD");
+    if (kind === null && slug === null && date === null) {
+      this.sql.exec(`DELETE FROM site_proposals WHERE artifact_id = ?`, id);
+      this.markDirty();
+      return { proposal: null, warnings: [] };
+    }
+    const warnings: string[] = [];
+    if (slug !== null && this.sql.exec(`SELECT 1 FROM site_posts WHERE kind = ? AND slug = ?`, kind ?? "post", slug).toArray().length) {
+      warnings.push(`another ${kind ?? "post"} already has the address ${sitePath(kind ?? "post", slug)}, so publishing with it will be refused: suggest another`);
+    }
+    this.sql.exec(
+      `INSERT INTO site_proposals (artifact_id, kind, slug, date, at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (artifact_id) DO UPDATE SET kind = excluded.kind, slug = excluded.slug, date = excluded.date, at = excluded.at`,
+      id, kind, slug, date, new Date().toISOString(),
+    );
+    this.markDirty();
+    return { proposal: this.siteOverview(id)!.proposal ?? null, warnings };
+  }
+
+  /**
+   * Publish the version a person is looking at, as a post or a page. `by` is that person: the artifact's owner
+   * or a workspace admin, signed in on the artifact's page (the Worker's owner API is the only caller; no agent
+   * tool, token or operator route reaches this). The address is chosen the first time and never changes.
+   */
+  async sitePublish(id: string, by: string, input: { version?: unknown; kind?: unknown; slug?: unknown; date?: unknown }, origin: string): Promise<{ site: SiteState; first: boolean }> {
+    if (!this.siteOrigin()) throw new HubError("this workspace has no site; whoever runs this deployment attaches a domain first");
+    const row = this.requireArtifact(id);
+    if (!by || this.roleFor(id, by) !== "owner") throw new HubError("only the artifact's owner or a workspace admin can publish it, from its page");
+    if (row.archived_at) throw new HubError("this artifact is archived; unarchive it before publishing");
+    const current = row.version as number;
+    const version = Number(input.version);
+    if (!Number.isInteger(version)) throw new HubError("say which version to publish (the one on screen)");
+    if (version !== current) {
+      throw new HubError(
+        version < current
+          ? `v${current} was saved after the v${version} you were looking at. Reload to review it, then publish.`
+          : `there is no v${version}; the artifact is at v${current}`,
+      );
+    }
+    const existing = this.sql.exec(`SELECT kind, slug, date FROM site_posts WHERE artifact_id = ?`, id).toArray()[0];
+    let kind: SiteKind;
+    let slug: string;
+    if (existing) {
+      kind = existing.kind as SiteKind;
+      slug = existing.slug as string;
+      if ((input.kind !== undefined && input.kind !== kind) || (input.slug !== undefined && String(input.slug).trim() !== slug)) {
+        throw new HubError(`this artifact's address is ${sitePath(kind, slug)} and can't change once it has been published`);
+      }
+    } else {
+      if (input.kind !== undefined && input.kind !== "post" && input.kind !== "page") throw new HubError('kind is "post" or "page"');
+      kind = (input.kind as SiteKind | undefined) ?? "post";
+      slug = input.slug === undefined || input.slug === "" ? slugify(row.title as string) : String(input.slug).trim();
+      if (!validSiteSlug(slug)) throw new HubError("an address uses lowercase letters, digits and single hyphens (like my-post), at most 80 characters");
+      if (kind === "page" && RESERVED_PAGE_SLUGS.has(slug)) throw new HubError(`/${slug}/ is used by the site itself; pick another address`);
+      // An unpublished artifact keeps its address, so nothing else can take it over.
+      if (this.sql.exec(`SELECT 1 FROM site_posts WHERE kind = ? AND slug = ?`, kind, slug).toArray().length) {
+        throw new HubError(`another ${kind} already has the address ${sitePath(kind, slug)}; pick another`);
+      }
+    }
+    const date = input.date === undefined || input.date === "" ? ((existing?.date as string | undefined) ?? new Date().toISOString().slice(0, 10)) : String(input.date);
+    if (!validDate(date)) throw new HubError("the date is a day, written YYYY-MM-DD");
+    // A build from an older compiler is rebuilt first, so the copy published is a current one.
+    if (!(await this.build(id))) throw new HubError("this artifact has nothing built to publish");
+    const assetBytes = this.sql.exec(`SELECT COALESCE(SUM(bytes), 0) AS n FROM assets WHERE artifact_id = ?`, id).one().n as number;
+    const copiedBytes = this.sql.exec(`SELECT COALESCE(SUM(bytes), 0) AS n FROM site_assets WHERE artifact_id = ?`, id).one().n as number;
+    // The site keeps its own copy of the uploaded files; over the storage limit, a copy that is no bigger still goes through.
+    if (assetBytes > copiedBytes) this.withinPlan("bytes");
+    const state = JSON.stringify(publicState(this.state(id)));
+    const now = new Date().toISOString();
+    let raced = false;
+    this.ctx.storage.transactionSync(() => {
+      const fresh = this.sql.exec(`SELECT version, title, description FROM artifacts WHERE id = ?`, id).toArray()[0];
+      const built = this.sql.exec(`SELECT build FROM builds WHERE artifact_id = ?`, id).toArray()[0];
+      // A save landed while this was being prepared: the person hasn't seen that version.
+      if (!fresh || fresh.version !== current || !built) {
+        raced = true;
+        return;
+      }
+      const files = Object.fromEntries(this.sql.exec(`SELECT path, hash FROM files WHERE artifact_id = ?`, id).toArray().map((f) => [f.path as string, f.hash as string]));
+      this.sql.exec(
+        `INSERT INTO site_posts (artifact_id, kind, slug, live, version, date, first_at, published_at, published_by, title, description, files, build, state,
+           html, html_status, html_note, html_tries, html_next_at, origin, og)
+         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'queued', NULL, 0, ?, ?, NULL)
+         ON CONFLICT (artifact_id) DO UPDATE SET live = 1, version = excluded.version, date = excluded.date, published_at = excluded.published_at,
+           published_by = excluded.published_by, title = excluded.title, description = excluded.description, files = excluded.files, build = excluded.build,
+           state = excluded.state, html = NULL, html_status = 'queued', html_note = NULL, html_tries = 0, html_next_at = excluded.html_next_at,
+           origin = excluded.origin, og = NULL`,
+        id, kind, slug, current, date, now, now, by, fresh.title, fresh.description, JSON.stringify(files), built.build, state, Date.now(), origin,
+      );
+      this.sql.exec(`DELETE FROM site_assets WHERE artifact_id = ?`, id);
+      this.sql.exec(`INSERT INTO site_assets (artifact_id, path, content_type, data, bytes) SELECT artifact_id, path, content_type, data, bytes FROM assets WHERE artifact_id = ?`, id);
+      // The person has chosen: what an agent suggested for this has served its purpose.
+      this.sql.exec(`DELETE FROM site_proposals WHERE artifact_id = ?`, id);
+      this.logEvent(id, by, "site", { action: "publish", version: current, kind, slug });
+    });
+    if (raced) throw new HubError("the artifact changed while this was being published. Reload to review the newest version, then publish.");
+    await this.siteCaptureSoon(id);
+    return { site: this.siteState(id)!, first: !existing };
+  }
+
+  /**
+   * Take an artifact off the site: its address stops answering and it leaves the lists, feed and sitemap. The
+   * address stays this artifact's. `by` is the person (null when archiving did it).
+   */
+  siteUnpublish(id: string, by: string | null, because?: string): SiteState | null {
+    const row = this.sql.exec(`SELECT live, kind, slug, version FROM site_posts WHERE artifact_id = ?`, id).toArray()[0];
+    if (!row?.live) return this.siteState(id);
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        `UPDATE site_posts SET live = 0, files = NULL, build = NULL, state = NULL, html = NULL, html_status = 'none', html_note = NULL, html_next_at = NULL, og = NULL
+         WHERE artifact_id = ?`,
+        id,
+      );
+      this.sql.exec(`DELETE FROM site_assets WHERE artifact_id = ?`, id);
+      this.collectBlobs(id);
+      this.logEvent(id, by, "site", { action: "unpublish", version: row.version, kind: row.kind, slug: row.slug, ...(because ? { because } : {}) });
+    });
+    return this.siteState(id);
+  }
+
+  /** Capture the static copy now when the headless browser has a slot; otherwise (or after a failure) the alarm does. */
+  private async siteCaptureSoon(id: string) {
+    const now = Date.now();
+    const slot = Math.max(now, this.nextCheckAt);
+    if (!this.hubEnv.BROWSER || slot - now <= CHECK_INLINE_WAIT_MS) {
+      this.nextCheckAt = slot + CHECK_SPACING_MS;
+      if (slot > now) await new Promise((r) => setTimeout(r, slot - now));
+      try {
+        await this.siteCapture(id);
+      } catch (err) {
+        // The page is published either way; the alarm tries the copy again.
+        console.error(JSON.stringify({ ops: "site_capture_failed", slug: this.info().slug, message: (err as Error).message }));
+      }
+    }
+    await this.armAlarm();
+  }
+
+  /**
+   * One attempt at a published page's static copy (the article for readers without JavaScript and for feeds)
+   * and its preview image. A failure is retried a few times, further apart; then the page goes without.
+   */
+  private async siteCapture(id: string) {
+    const row = this.sql
+      .exec(`SELECT kind, slug, version, published_at, origin, html_tries FROM site_posts WHERE artifact_id = ? AND live = 1 AND html_status = 'queued'`, id)
+      .toArray()[0];
+    if (!row) return;
+    // Only the publication this attempt read: publishing again meanwhile starts its own.
+    const mine = `artifact_id = ? AND published_at = ? AND live = 1`;
+    const fail = (note: string, retry: boolean) => {
+      const tries = (row.html_tries as number) + 1;
+      const wait = retry ? SITE_CAPTURE_RETRY_MS[tries - 1] : undefined;
+      this.sql.exec(
+        `UPDATE site_posts SET html_status = ?, html_note = ?, html_tries = ?, html_next_at = ? WHERE ${mine}`,
+        wait === undefined ? "failed" : "queued", note.slice(0, 300), tries, wait === undefined ? null : Date.now() + wait, id, row.published_at,
+      );
+    };
+    if (!this.hubEnv.BROWSER) return fail("no headless browser here", false);
+    if (!this.allowCheck()) return fail("today's render checks are used up", true);
+    // Anything unexpected counts as a failed attempt, so a page that can't be captured stops being tried.
+    const result = await captureSite(this.hubEnv, row.origin as string, id, row.version as number, this.info().slug).catch((err: unknown) => ({ failed: (err as Error).message || "the capture failed" }));
+    if ("rateLimited" in result) {
+      this.nextCheckAt = Date.now() + 10_000;
+      this.sql.exec(`UPDATE site_posts SET html_next_at = ? WHERE ${mine}`, Date.now() + 15_000, id, row.published_at);
+      return;
+    }
+    if ("failed" in result) return fail(result.failed, true);
+    const path = sitePath(row.kind as SiteKind, row.slug as string);
+    const published = new Map(this.sql.exec(`SELECT artifact_id, kind, slug FROM site_posts WHERE live = 1`).toArray().map((r) => [r.artifact_id as string, sitePath(r.kind as SiteKind, r.slug as string)]));
+    const files = new Set(this.sql.exec(`SELECT path FROM site_assets WHERE artifact_id = ?`, id).toArray().map((r) => r.path as string));
+    const html = await sanitizeArticle(result.content, {
+      asset: (file) => (files.has(file) ? `${path}${file}` : null),
+      artifact: (other) => published.get(other) ?? null,
+    }).catch(() => null);
+    this.sql.exec(
+      `UPDATE site_posts SET html = ?, html_status = ?, html_note = ?, html_next_at = NULL, og = ? WHERE ${mine}`,
+      html,
+      html ? "done" : "failed",
+      html ? null : "the page has no text to keep, or too much",
+      result.screenshot ? fromB64(result.screenshot) : null,
+      id,
+      row.published_at,
+    );
+    this.markDirty();
+  }
+
+  private siteEntries(): SiteEntry[] {
+    return this.sql
+      .exec(`SELECT artifact_id, kind, slug, version, date, published_at, title, description FROM site_posts WHERE live = 1 ORDER BY date DESC, first_at DESC`)
+      .toArray()
+      .map(toSiteEntry);
+  }
+
+  private siteUp(): boolean {
+    return this.ready && !this.setting("destroyed") && this.siteHosts().length > 0;
+  }
+
+  /** The site's lists (home page, sitemap): posts newest first, pages by title. Null when there is no site. */
+  siteIndex(): { settings: SiteSettings; posts: SiteEntry[]; pages: SiteEntry[] } | null {
+    if (!this.siteUp()) return null;
+    const entries = this.siteEntries();
+    return { settings: this.siteSettings(), posts: entries.filter((e) => e.kind === "post"), pages: sitePages(entries) };
+  }
+
+  /** The feed: the newest posts with their static copies. */
+  siteFeed(): { settings: SiteSettings; posts: (SiteEntry & { html: string | null })[] } | null {
+    if (!this.siteUp()) return null;
+    const posts = this.sql
+      .exec(`SELECT artifact_id, kind, slug, version, date, published_at, title, description, html FROM site_posts WHERE live = 1 AND kind = 'post' ORDER BY date DESC, first_at DESC LIMIT ?`, FEED_ITEMS)
+      .toArray()
+      .map((r) => ({ ...toSiteEntry(r), html: (r.html as string | null) ?? null }));
+    return { settings: this.siteSettings(), posts };
+  }
+
+  /** One published page, with what its shell needs. Null when nothing is published at that address. */
+  sitePage(kind: SiteKind, slug: string) {
+    if (!this.siteUp()) return null;
+    const r = this.sql
+      .exec(`SELECT artifact_id, kind, slug, version, date, published_at, title, description, html, state, og IS NOT NULL AS has_og FROM site_posts WHERE kind = ? AND slug = ? AND live = 1`, kind, slug)
+      .toArray()[0];
+    if (!r) return null;
+    const entries = this.siteEntries();
+    return {
+      settings: this.siteSettings(),
+      entry: toSiteEntry(r),
+      html: (r.html as string | null) ?? null,
+      image: Boolean(r.has_og),
+      state: JSON.parse((r.state as string | null) ?? "{}") as Record<string, JsonValue>,
+      pages: sitePages(entries),
+      // Links between published artifacts open on the site.
+      links: Object.fromEntries(entries.map((e) => [e.id, sitePath(e.kind, e.slug)])),
+    };
+  }
+
+  /**
+   * The published build of an artifact, for its frame. With a version (the site's public frame) it answers only
+   * for exactly the version that is published, so no address can name another one.
+   */
+  async siteFrame(id: string, version?: number): Promise<{ entry: SiteEntry; build: Build; assets: string[] } | null> {
+    if (!this.siteUp()) return null;
+    const r = this.sql
+      .exec(`SELECT artifact_id, kind, slug, version, date, published_at, title, description, build, files FROM site_posts WHERE artifact_id = ? AND live = 1`, id)
+      .toArray()[0];
+    if (!r?.build || (version !== undefined && r.version !== version)) return null;
+    const stored = r.build as string;
+    let build = JSON.parse(stored) as Build;
+    if (build.stamp !== BUILD_STAMP && r.files) {
+      // Built by an older compiler: recompile the published files once. The stored build stays if that fails.
+      const files: Record<string, string> = {};
+      let whole = true;
+      for (const [path, hash] of Object.entries(JSON.parse(r.files as string) as Record<string, string>)) {
+        const blob = this.sql.exec(`SELECT content FROM blobs WHERE artifact_id = ? AND hash = ?`, id, hash).toArray()[0];
+        if (blob) files[path] = blob.content as string;
+        else whole = false;
+      }
+      const fresh = whole ? (await buildArtifact(files).catch(() => null))?.build : null;
+      if (fresh) {
+        this.sql.exec(`UPDATE site_posts SET build = ? WHERE artifact_id = ? AND build = ?`, JSON.stringify(fresh), id, stored);
+        build = fresh;
+      }
+    }
+    const assets = this.sql.exec(`SELECT path FROM site_assets WHERE artifact_id = ? ORDER BY path`, id).toArray().map((a) => a.path as string);
+    return { entry: toSiteEntry(r), build, assets };
+  }
+
+  /** A file uploaded before the page was published, by the page's address or (the capture's frame) its artifact. */
+  siteAsset(where: { kind: SiteKind; slug: string } | { id: string }, path: string): { contentType: string; data: ArrayBuffer } | null {
+    if (!this.siteUp()) return null;
+    const id =
+      "id" in where
+        ? where.id
+        : (this.sql.exec(`SELECT artifact_id FROM site_posts WHERE kind = ? AND slug = ? AND live = 1`, where.kind, where.slug).toArray()[0]?.artifact_id as string | undefined);
+    if (!id) return null;
+    const row = this.sql
+      .exec(`SELECT a.content_type, a.data FROM site_assets a JOIN site_posts s ON s.artifact_id = a.artifact_id AND s.live = 1 WHERE a.artifact_id = ? AND a.path = ?`, id, path)
+      .toArray()[0];
+    return row ? { contentType: row.content_type as string, data: row.data as ArrayBuffer } : null;
+  }
+
+  /** The published version's preview image (a JPEG of its first screen), when the capture got one. */
+  siteImage(id: string): ArrayBuffer | null {
+    if (!this.siteUp()) return null;
+    return (this.sql.exec(`SELECT og FROM site_posts WHERE artifact_id = ? AND live = 1`, id).toArray()[0]?.og as ArrayBuffer | null) ?? null;
   }
 
   // ---- live data sources ------------------------------------------------------
@@ -2104,6 +2583,10 @@ export class Workspace extends DurableObject {
       member,
       visit: email ? this.visit(id, email) : null,
       colours: this.pageColours(id, email, Boolean(member) && !scoped),
+      // Whoever can publish sees where the artifact stands on the site.
+      ...(role === "owner" ? { site: this.siteOverview(id) ?? undefined } : {}),
+      // From a link the owner reads and comments but can't publish: when a draft is waiting, the page says how.
+      ...(full === "owner" && scoped && this.siteState(id)?.unpublishedChanges ? { siteSignIn: true } : {}),
       ...(scoped ? {} : this.linksFor(id, email)),
     };
   }
@@ -2379,6 +2862,10 @@ export class Workspace extends DurableObject {
     this.storedSample = null;
     for (const ws of this.ctx.getWebSockets()) ws.close(4003, "data restored");
     swapShadows(this.ctx.storage, DATA_TABLES);
+    // A backup from before the site tables existed leaves them as they were; nothing published outlives its artifact.
+    this.sql.exec(`DELETE FROM site_assets WHERE artifact_id NOT IN (SELECT id FROM artifacts)`);
+    this.sql.exec(`DELETE FROM site_posts WHERE artifact_id NOT IN (SELECT id FROM artifacts)`);
+    this.sql.exec(`DELETE FROM site_proposals WHERE artifact_id NOT IN (SELECT id FROM artifacts)`);
   }
 
   /** Tell the directory about this workspace's job (the operator console reads it there, without waking workspaces). */
@@ -3736,6 +4223,10 @@ export class Workspace extends DurableObject {
     for (const r of this.sql.exec(`SELECT files FROM history WHERE artifact_id = ?`, id)) {
       for (const h of Object.values(JSON.parse(r.files as string) as Record<string, string>)) used.add(h);
     }
+    // The version on the site may be older than any kept in history; its files stay so it can be rebuilt.
+    for (const r of this.sql.exec(`SELECT files FROM site_posts WHERE artifact_id = ? AND files IS NOT NULL`, id)) {
+      for (const h of Object.values(JSON.parse(r.files as string) as Record<string, string>)) used.add(h);
+    }
     for (const r of this.sql.exec(`SELECT hash FROM blobs WHERE artifact_id = ?`, id).toArray()) {
       if (!used.has(r.hash as string)) this.sql.exec(`DELETE FROM blobs WHERE artifact_id = ? AND hash = ?`, id, r.hash);
     }
@@ -3819,6 +4310,24 @@ function joinDomain(input: string): string {
   if (!/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d)) throw new HubError(`"${input}" is not an email domain`);
   if (PUBLIC_MAIL_DOMAINS.has(d)) throw new HubError(`${d} is a public email provider: anyone can get an address there. Add people from it one by one instead.`);
   return d;
+}
+
+function toSiteEntry(r: Record<string, SqlStorageValue>): SiteEntry {
+  return {
+    id: r.artifact_id as string,
+    kind: r.kind as SiteKind,
+    slug: r.slug as string,
+    version: r.version as number,
+    date: r.date as string,
+    publishedAt: r.published_at as string,
+    title: r.title as string,
+    description: r.description as string,
+  };
+}
+
+/** The site's pages as its footer lists them. */
+function sitePages(entries: SiteEntry[]): SiteEntry[] {
+  return entries.filter((e) => e.kind === "page").sort((a, b) => a.title.localeCompare(b.title));
 }
 
 function toMeta(r: Record<string, SqlStorageValue>): ArtifactMeta {

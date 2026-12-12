@@ -1,7 +1,9 @@
 // Owner menu: "Manage artifact…" in the avatar menu opens a side panel for
 // sharing, history, problems, live data sources and settings. Talks to the
 // owner API (/api/a/<id>, /api/a/<id>/<tool>, /api/hosts) with the session cookie.
-import type { ShellBoot } from "../shared/protocol.ts";
+import type { ShellBoot, SiteKind, SiteOverview, SiteState } from "../shared/protocol.ts";
+import { bare, draftLine, publishSite, staticLine, unpublishSite } from "./site-publish.ts";
+import { prepareImage, uploadImage } from "./add-images.ts";
 
 type ShareRole = "view" | "edit";
 type Overview = {
@@ -37,13 +39,19 @@ type Overview = {
   hosts: string[];
   /** Signed-in people who opened it (not the owner), most recent first. */
   readers: { email: string; version: number; at: string }[];
+  /** The workspace's site and this artifact's place on it; null when the workspace has no site. */
+  site: SiteOverview | null;
 };
+/** One picked image on its way in. The file is kept until it is saved, so a failure can be tried again. */
+type Upload = { n: number; name: string; file: File; status: "waiting" | "preparing" | "uploading" | "done" | "failed"; path?: string; error?: string };
 type ToolResponse = { ok: boolean; text: string; data: Record<string, unknown> | null };
-type TabId = "sharing" | "history" | "problems" | "data" | "settings";
+type TabId = "sharing" | "site" | "images" | "history" | "problems" | "data" | "settings";
 type Note = { text: string; error?: boolean; pre?: boolean };
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "sharing", label: "Sharing" },
+  { id: "site", label: "Site" },
+  { id: "images", label: "Images" },
   { id: "history", label: "History" },
   { id: "problems", label: "Problems" },
   { id: "data", label: "Data" },
@@ -155,8 +163,12 @@ export function initOwnerMenu(
   boot: ShellBoot,
   button: HTMLElement,
   onArchived?: (archivedAt: string | null) => void,
-  options: { isAdmin?: boolean } = {},
+  options: { isAdmin?: boolean; onSite?: (state: SiteState | null) => void } = {},
 ): { show: () => void; reload: () => void } {
+  // The Site and Images tabs are for workspaces with a site; the page knows that before the panel loads.
+  const hasSite = boot.site !== undefined;
+  const uploads: Upload[] = [];
+  let uploading = false;
   const isAdmin = options.isAdmin ?? (boot as ShellBoot & { admin?: boolean }).admin ?? false;
   const base = `/api/a/${encodeURIComponent(boot.artifactId)}`;
   const tool = (name: string, args: Record<string, unknown> = {}) => request<ToolResponse>(`${base}/${name}`, args);
@@ -276,7 +288,7 @@ export function initOwnerMenu(
   // Rebuild the panel content, keeping focus on the same logical control.
   function render() {
     const focusKey = (document.activeElement as HTMLElement | null)?.dataset?.key;
-    const tabs = TABS.filter((t) => t.id !== "data" || !data || data.sources.length > 0 || data.hosts.length > 0);
+    const tabs = TABS.filter((t) => (t.id === "site" || t.id === "images" ? hasSite : t.id !== "data" || !data || data.sources.length > 0 || data.hosts.length > 0));
     if (!tabs.some((t) => t.id === tab)) tab = "sharing";
     tablist.replaceChildren(
       ...tabs.map((t) =>
@@ -342,6 +354,10 @@ export function initOwnerMenu(
     switch (tab) {
       case "sharing":
         return renderSharing(d);
+      case "site":
+        return renderSite(d);
+      case "images":
+        return renderImages(d);
       case "history":
         return renderHistory(d);
       case "problems":
@@ -748,6 +764,212 @@ export function initOwnerMenu(
       ),
     );
     return out;
+  }
+
+  // --- Site -----------------------------------------------------------------
+
+  function renderSite(d: Overview): Node[] {
+    const site = d.site;
+    if (!site) return [h("p", { class: "muted om-empty" }, "This workspace has no site.")];
+    const s = site.state;
+    // What is on screen is what gets published; a version saved since has to be looked at first.
+    const onScreen = boot.version;
+    const newer = d.meta.version > onScreen;
+    const dateInput = draft(h("input", { class: "input", type: "date", id: "om-site-date", "data-key": "site-date", required: true }), s?.date ?? site.proposal?.date ?? site.suggested.date);
+    const dateLabel = h("label", { for: "om-site-date", class: "om-label" }, "Date");
+    // A page shows no date, so it isn't asked for one.
+    const showDate = (kind: SiteKind) => {
+      dateLabel.style.display = dateInput.style.display = kind === "page" ? "none" : "";
+    };
+    showDate(s?.kind ?? "post");
+    const link = (url: string) => h("a", { href: url, target: "_blank", rel: "noopener" }, bare(url));
+
+    const stateLine = !s
+      ? h("p", { class: "om-site-state" }, "Not on the site.")
+      : !s.live
+        ? h("p", { class: "om-site-state" }, "Not on the site. It was unpublished; its address ", h("code", {}, bare(s.url)), " is kept for it.")
+        : s.unpublishedChanges
+          ? h("p", { class: "om-site-state" }, `Published v${s.version}; `, d.meta.version > s.version ? `v${d.meta.version} has unpublished changes` : "its title or summary has changed since", ". ", link(s.url))
+          : h("p", { class: "om-site-state" }, `Published v${s.version} on ${s.date} at `, link(s.url));
+
+    const finish = (r: { site: SiteState; first: boolean }): Note => {
+      for (const key of ["site-kind", "site-slug", "site-date"]) drafts.delete(key);
+      options.onSite?.(r.site);
+      return { text: `Published v${r.site.version} at ${bare(r.site.url)}. ${staticLine(r.site)}` };
+    };
+    const reloadFirst = h("p", { class: "om-note" }, `v${d.meta.version} was saved after you opened this page. `, h("button", { type: "button", class: "link", "data-key": "site-reload", onclick: () => location.reload() }, "Reload"), " to look at it before publishing.");
+    const summary = h(
+      "dl",
+      { class: "om-site-meta" },
+      h("dt", {}, "Title"),
+      h("dd", {}, d.meta.title),
+      h("dt", {}, "Summary"),
+      h("dd", {}, d.meta.description || h("span", { class: "muted" }, "None. Add a description in Settings; it is the post's summary on the site and in feeds.")),
+    );
+
+    const out: Node[] = [];
+    if (!s) {
+      // First time: what it is, where it lives (for good), and its date.
+      const kindSelect = h("select", { class: "om-select", id: "om-site-kind", "data-key": "site-kind" }, h("option", { value: "post" }, "Post (listed on the home page and in the feed)"), h("option", { value: "page" }, "Page (linked in the footer)")) as HTMLSelectElement;
+      // What an agent suggested for this fills the form in; the person changes what they like and publishes.
+      const proposal = site.proposal;
+      const proposed = proposal ? [proposal.kind && "the kind", proposal.slug && "the address", proposal.date && proposal.kind !== "page" && "the date"].filter((x): x is string => Boolean(x)) : [];
+      kindSelect.value = drafts.get("site-kind") ?? proposal?.kind ?? "post";
+      const slugInput = draft(h("input", { class: "input", id: "om-site-slug", "data-key": "site-slug", required: true, autocomplete: "off", autocapitalize: "none", spellcheck: "false", maxlength: 80, pattern: "[a-z0-9]+(-[a-z0-9]+)*" }), proposal?.slug ?? site.suggested.slug);
+      const prefix = h("span", { class: "om-site-prefix" });
+      const showPrefix = () => {
+        prefix.textContent = `${bare(site.url)}${kindSelect.value === "post" ? "posts/" : ""}`;
+      };
+      showPrefix();
+      showDate(kindSelect.value as SiteKind);
+      kindSelect.addEventListener("change", () => {
+        drafts.set("site-kind", kindSelect.value);
+        showPrefix();
+        showDate(kindSelect.value as SiteKind);
+      });
+      const form = h(
+        "form",
+        {
+          class: "om-form",
+          onsubmit: (e: Event) => {
+            e.preventDefault();
+            void act("site-publish", "site", async () => finish(await publishSite(boot.artifactId, onScreen, { kind: kindSelect.value as SiteKind, slug: slugInput.value.trim() }, dateInput.value)));
+          },
+        },
+        proposed.length ? h("p", { class: "om-note", "data-key": "site-proposed" }, `An agent suggested ${proposed.length > 2 ? `${proposed[0]}, ${proposed[1]} and ${proposed[2]}` : proposed.join(" and ")}. Change anything before you publish.`) : null,
+        h("label", { for: "om-site-kind", class: "om-label" }, "Publish as"),
+        kindSelect,
+        h("label", { for: "om-site-slug", class: "om-label" }, "Address"),
+        h("div", { class: "om-site-address" }, prefix, slugInput),
+        h("p", { class: "muted om-small" }, "Lowercase letters, digits and hyphens. It can't be changed once published, so links to it keep working."),
+        dateLabel,
+        dateInput,
+        summary,
+        newer ? reloadFirst : h("div", {}, btn(`Publish v${onScreen}`, "site-publish", () => form.requestSubmit())),
+      );
+      out.push(h("div", { class: "om-group" }, h("h3", { class: "om-h" }, "On the site"), stateLine, form));
+    } else {
+      const upToDate = s.live && !s.unpublishedChanges;
+      const form = h(
+        "form",
+        {
+          class: "om-form",
+          onsubmit: (e: Event) => {
+            e.preventDefault();
+            void act("site-publish", "site", async () => finish(await publishSite(boot.artifactId, onScreen, undefined, dateInput.value)));
+          },
+        },
+        s.live && s.unpublishedChanges && !newer && onScreen >= s.version ? h("p", { class: "om-small" }, draftLine(s, onScreen)) : null,
+        s.live ? h("p", { class: `om-small${s.staticCopy === "failed" ? " om-status warn" : ""}` }, staticLine(s)) : null,
+        dateLabel,
+        dateInput,
+        summary,
+        newer
+          ? reloadFirst
+          : h(
+              "div",
+              { class: "om-actions" },
+              btn(upToDate ? "Publish again" : `Publish v${onScreen}`, "site-publish", () => form.requestSubmit(), upToDate ? "button small secondary" : "button small"),
+              s.live &&
+                btn("Unpublish", "site-unpublish", () => {
+                  if (!confirm(`Take this off the site? ${bare(s.url)} stops working until you publish it again. Its address stays reserved for it.`)) return;
+                  void act("site-unpublish", "site", async () => {
+                    options.onSite?.(await unpublishSite(boot.artifactId));
+                    return { text: "Unpublished. It is off the site, its feed and its sitemap." };
+                  });
+                }, "om-text-button danger"),
+            ),
+      );
+      out.push(h("div", { class: "om-group" }, h("h3", { class: "om-h" }, "On the site"), stateLine, form));
+    }
+    out.push(h("p", { class: "muted om-small" }, "Only you publish: your agent can't. What you publish is the version on screen; later changes stay drafts here until you publish again. Sharing and the public link are separate and don't change."));
+    return out;
+  }
+
+  // --- Images ---------------------------------------------------------------
+
+  /** One at a time, so a phone on a slow connection isn't sending ten at once; a failure moves on to the next. */
+  async function runUploads() {
+    if (uploading) return;
+    uploading = true;
+    for (;;) {
+      const next = uploads.find((u) => u.status === "waiting");
+      if (!next) break;
+      try {
+        next.status = "preparing";
+        render();
+        const ready = await prepareImage(next.file);
+        next.status = "uploading";
+        render();
+        next.path = await uploadImage(boot.artifactId, ready);
+        next.status = "done";
+      } catch (err) {
+        next.status = "failed";
+        next.error = (err as Error).message;
+      }
+      render();
+    }
+    uploading = false;
+    await load();
+  }
+
+  function renderImages(d: Overview): Node[] {
+    const picker = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, "aria-hidden": "true", tabindex: "-1" });
+    picker.addEventListener("change", () => {
+      let n = uploads.length;
+      for (const file of picker.files ?? []) uploads.push({ n: n++, name: file.name, file, status: "waiting" });
+      picker.value = "";
+      render();
+      void runUploads();
+    });
+    const label = (u: Upload) =>
+      u.status === "waiting" ? "Waiting" : u.status === "preparing" ? "Resizing…" : u.status === "uploading" ? "Uploading…" : u.status === "done" ? `Added as ${u.path}` : `Not added: ${u.error}`;
+    const done = uploads.filter((u) => u.status === "done").length;
+    const failed = uploads.filter((u) => u.status === "failed").length;
+    const left = uploads.length - done - failed;
+    return [
+      h(
+        "div",
+        { class: "om-group" },
+        h("h3", { class: "om-h" }, "Add images"),
+        h("p", { class: "muted om-small" }, "Photos and screenshots for your agent to place in the page. Each is resized to at most 1920 px and saved again without its location or camera details. Your agent sees what arrived, and from whom, in the artifact's activity."),
+        h("div", {}, btn("Add images", "images-add", () => picker.click()), picker),
+        uploads.length
+          ? h(
+              "ul",
+              { class: "om-list" },
+              ...uploads.map((u) =>
+                h(
+                  "li",
+                  { class: "om-row" },
+                  h("div", { class: "om-grow" }, h("div", { class: "om-strong om-ellipsis" }, u.name), h("div", { class: `om-small${u.status === "failed" ? " om-status error" : ""}` }, label(u))),
+                  u.status === "failed" &&
+                    btn("Try again", `images-retry-${u.n}`, () => {
+                      u.status = "waiting";
+                      delete u.error;
+                      render();
+                      void runUploads();
+                    }, "button small secondary", { "aria-label": `Try ${u.name} again` }),
+                ),
+              ),
+            )
+          : null,
+        // One line a screen reader hears as the batch moves, instead of every row.
+        h("p", { class: "om-small", role: "status", "aria-live": "polite" }, uploads.length ? (left ? `${done} of ${uploads.length} added…` : `${done} added${failed ? `, ${failed} not added` : ""}.`) : ""),
+      ),
+      h(
+        "div",
+        { class: "om-group" },
+        h("h3", { class: "om-h" }, "Uploaded files"),
+        d.assets.length
+          ? h(
+              "ul",
+              { class: "om-list" },
+              ...d.assets.map((a) => h("li", { class: "om-row" }, h("span", { class: "om-grow om-ellipsis", title: a.path }, a.path), h("span", { class: "muted om-small" }, `${Math.max(1, Math.round(a.bytes / 1024))} KB`))),
+            )
+          : h("p", { class: "muted om-empty" }, "None yet."),
+      ),
+    ];
   }
 
   // --- Settings -------------------------------------------------------------

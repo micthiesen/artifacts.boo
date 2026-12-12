@@ -182,7 +182,36 @@ function isMarkdown(entry: string) {
   return /\.mdx?$/i.test(entry);
 }
 
-function Frame({ Entry, markdown }: { Entry: React.ComponentType; markdown: boolean }) {
+/**
+ * On a site the page has no bar above it to carry its title, so a Markdown page opens with it (and a post with
+ * its date). A page that already opens with that heading keeps its own.
+ */
+function SiteHead({ title, date }: { title: string; date?: string }) {
+  const ref = React.useRef<HTMLElement>(null);
+  const [own, setOwn] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const same = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+    const first = ref.current?.parentElement?.querySelector("h1:not([data-site-title])");
+    if (first && same(first.textContent ?? "") === same(title)) setOwn(true);
+  }, [title]);
+  if (own) return null;
+  // Noon UTC, so the day reads the same wherever it is shown.
+  const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T12:00:00Z`) : null;
+  return (
+    <header ref={ref} data-site-head="" className="mb-8">
+      <h1 data-site-title="" className="mt-0 mb-0 font-display text-[2.15rem] leading-[1.1] font-semibold tracking-[-0.012em] text-balance sm:text-[2.6rem]">
+        {title}
+      </h1>
+      {day && (
+        <p className="mt-3 mb-0 text-sm text-muted-foreground">
+          <time dateTime={date}>{day.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })}</time>
+        </p>
+      )}
+    </header>
+  );
+}
+
+function Frame({ Entry, markdown, site }: { Entry: React.ComponentType; markdown: boolean; site?: { title: string; date?: string } }) {
   const content = (
     <ErrorBoundary report>
       <Entry />
@@ -192,6 +221,7 @@ function Frame({ Entry, markdown }: { Entry: React.ComponentType; markdown: bool
     <TooltipProvider delay={300}>
       {markdown ? (
         <Page>
+          {site && <SiteHead title={site.title} date={site.date} />}
           {content}
           <LinkedFrom />
         </Page>
@@ -298,6 +328,7 @@ export async function boot(options: BootOptions = {}): Promise<void> {
         setKeysOn(msg.on === true);
         break;
       case "key":
+        stopHolding?.();
         whenRendered(() => runKey(msg.cmd, msg.count));
         break;
       case "presence":
@@ -318,10 +349,11 @@ export async function boot(options: BootOptions = {}): Promise<void> {
         store.replyResult(msg.cid, msg.ok === true, typeof msg.reason === "string" ? msg.reason : undefined);
         break;
       case "focus":
+        stopHolding?.();
         whenRendered(() => focusThread(msg.thread));
         break;
       case "scroll":
-        whenRendered(() => scrollToSection(msg.target));
+        whenRendered(() => scrollToSection(msg.target, 30, typeof msg.or === "string" ? msg.or : undefined));
         break;
       case "changes":
         whenRendered(() => markChanged(msg.blocks));
@@ -333,6 +365,7 @@ export async function boot(options: BootOptions = {}): Promise<void> {
         whenRendered(() => send({ t: "speak:units", ...collectSpeech(rootEl) }));
         break;
       case "speak:at":
+        stopHolding?.();
         markSpeaking(msg.i);
         break;
       case "speak:word":
@@ -384,7 +417,7 @@ export async function boot(options: BootOptions = {}): Promise<void> {
       send({ t: "error", message, stack });
     },
   });
-  root.render(<Frame Entry={Entry} markdown={markdown} />);
+  root.render(<Frame Entry={Entry} markdown={markdown} site={bootData.site ? { title: bootData.title, date: bootData.site.date } : undefined} />);
   if (!check) {
     installAnnotations(rootEl, send);
     installKeys(rootEl, send);
@@ -434,11 +467,33 @@ function sectionElement(target: string): Element | null {
  * (tables, lazy components) gets a few tries to appear; a newer request replaces an older one.
  */
 let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-function scrollToSection(target: string, tries = 30) {
+/** Ends the hold a section link has on the page (scrollToSection): something else is moving it now. */
+let stopHolding: (() => void) | undefined;
+function scrollToSection(target: string, tries = 30, or?: string) {
   clearTimeout(scrollTimer);
-  const el = sectionElement(target);
-  if (el) el.scrollIntoView({ block: "start" });
-  else if (tries > 0) scrollTimer = setTimeout(() => scrollToSection(target, tries - 1), 100);
+  stopHolding?.();
+  const el = sectionElement(target) ?? (or ? sectionElement(or) : null);
+  if (!el) {
+    if (tries > 0) scrollTimer = setTimeout(() => scrollToSection(target, tries - 1, or), 100);
+    return;
+  }
+  el.scrollIntoView({ block: "start" });
+  // Pictures and late components above the section are still taking their room, and each one pushes it down
+  // the page: hold it in place for a few seconds, or until the reader moves the page themselves.
+  const root = document.getElementById("root");
+  if (!root || typeof ResizeObserver === "undefined") return;
+  const hold = new ResizeObserver(() => el.isConnected && el.scrollIntoView({ block: "start" }));
+  hold.observe(root);
+  const moved = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+  const stop = () => {
+    hold.disconnect();
+    clearTimeout(timer);
+    for (const type of moved) removeEventListener(type, stop);
+    stopHolding = undefined;
+  };
+  const timer = setTimeout(stop, 5000);
+  for (const type of moved) addEventListener(type, stop, { passive: true });
+  stopHolding = stop;
 }
 
 function whenRendered(fn: () => void) {
