@@ -105,6 +105,9 @@ export default Alchemy.Stack(
     // Days a released fix waits for the person's answer before its support request resolves by itself (default 7).
     const autoResolveDays = yield* optional("SUPPORT_AUTO_RESOLVE_DAYS");
 
+    // The Workspace and Directory Durable Objects hold every workspace's data. In prod, a plan that would delete
+    // or replace this Worker fails before anything is applied, and an update that would drop one of its Durable
+    // Object classes fails before the Worker is uploaded (resources earlier in the deploy may already have changed).
     const worker = yield* Cloudflare.Worker("Artifacts", {
       name,
       main: "./build/worker/index.js",
@@ -123,7 +126,7 @@ export default Alchemy.Stack(
         WORKSPACE: Cloudflare.DurableObject("Workspace"),
         DIRECTORY: Cloudflare.DurableObject("Directory"),
         OAUTH_KV: yield* Cloudflare.KV.Namespace("OAuth"),
-        BACKUPS: yield* Cloudflare.R2.Bucket("Backups"),
+        BACKUPS: yield* Cloudflare.R2.Bucket("Backups").pipe(Alchemy.RemovalPolicy.protect(prod)),
         EMAIL: yield* Cloudflare.Email.SendEmail("EMAIL", { allowedSenderAddresses: [mailFrom] }),
         BROWSER: Cloudflare.Browser(),
         SESSION_SECRET: yield* secret("SessionSecret"),
@@ -149,7 +152,7 @@ export default Alchemy.Stack(
         ...(creemProduct ? { CREEM_PRODUCT_ID: creemProduct } : {}),
         ...(creemPersonalProduct ? { CREEM_PERSONAL_PRODUCT_ID: creemPersonalProduct } : {}),
       },
-    });
+    }).pipe(Alchemy.RemovalPolicy.protect(prod));
 
     return { url: worker.url, apex: `https://${apexHost}`, workspaces: `https://<slug>${workspaceSuffix}`, mail: mailFrom };
   }),

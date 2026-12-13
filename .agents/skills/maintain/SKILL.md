@@ -38,14 +38,34 @@ bun outdated; bun audit; npm view bun version; npm view alchemy dist-tags
 ```
 
 - **Holds come first.** Read the memories and `package.json` overrides.
-  The effect family (`effect`, `@effect/*`, and the overrides for
-  `@effect/platform-node-shared` and `@effect/sql-d1`) stays at 4.0.7: effect
-  4.1 drops the `effect/<Module>` subpaths alchemy 2.0.0-beta.84 imports, so
-  only a deploy fails. alchemy 2.0.0-beta.87 needs effect ^4.1.4, so the two
-  move together, in a run of their own with Michael told first: betas 85 to
-  87 change Cloudflare state and how Durable Object classes are reconciled,
-  and the Durable Objects hold every workspace's data. Lift a hold only once
-  its reason is gone, and say so.
+  alchemy, `@alchemy.run/cloudflare` and the effect family (`effect`,
+  `@effect/*`, and the overrides for `@effect/platform-node-shared` and
+  `@effect/sql-d1`) move together, exactly pinned, in a run of their own:
+  each alchemy beta pins one effect minor, and the Durable Objects hold
+  every workspace's data. For that run:
+  - Read every alchemy release since the last one for Cloudflare state,
+    Durable Object class and migration changes, and the state store's
+    version (`STATE_STORE_VERSION` in
+    `@alchemy.run/cloudflare/src/StateStore/Api.ts`). A newer store version
+    is redeployed over the account's store on the first command that uses
+    it, and older alchemy versions then refuse the store.
+  - Back up the state with the old CLI before anything uses the new one
+    (`alchemy state read -r --backend cloudflare <stack>`, run from a
+    scratch install of the old versions), and keep it outside the repo: it
+    holds the generated secrets.
+  - Plan prod with the new CLI against a local copy of that state
+    (`Alchemy.localState()` in a scratch copy, rows under
+    `.alchemy/state/<stack>/<stage>/`, the stack output as
+    `__stack_output__.json`), so nothing upgrades before the deploy. Expect
+    `noop` for the Worker's `WORKSPACE` and `DIRECTORY` bindings.
+  - Deploy day: `bun scripts/backup-all.ts`, then the `dev` stage first
+    (`--env-file` without `SITE_DOMAINS`, which belongs to prod), then prod.
+  The prod Worker and Backups bucket carry `RemovalPolicy.protect()`: a
+  plan that would replace or delete them fails before it applies, and a
+  Worker update that would drop a Durable Object class fails before the
+  Worker uploads, though resources earlier in the deploy may have changed.
+  `alchemy destroy --stage prod` is refused too. Lift a hold only once its reason is gone, and
+  say so.
 - **Read the changelog** of every package whose version changes beyond a
   patch (GitHub releases via `gh api repos/<owner>/<repo>/releases`), and of
   every patch to pele, recharts, react, tailwindcss, @base-ui/react and
