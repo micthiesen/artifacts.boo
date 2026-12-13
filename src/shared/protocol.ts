@@ -316,7 +316,12 @@ export type SiteBoot = {
   shared: Record<string, JsonValue>;
   /** Published artifacts' addresses by id, so links between them stay on the site. */
   links: Record<string, string>;
+  /** Sent once to /_read after the page has been on screen for a while (src/worker/site-views.ts); absent for a bot or a HEAD. */
+  read?: string;
 };
+
+/** On-screen time (summed while the tab is visible) after which a site's post or page counts as read. */
+export const READ_AFTER_MS = 15_000;
 
 /** A published artifact is a post (/posts/<slug>/) or a page (/<slug>/) of its workspace's site. */
 export type SiteKind = "post" | "page";

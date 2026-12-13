@@ -101,7 +101,7 @@ ${footer(settings, pages, apex)}`,
 export function sitePostPage(
   origin: string,
   apex: string,
-  page: { settings: SiteSettings; entry: SiteEntry; html: string | null; image: boolean; state: Record<string, JsonValue>; pages: SiteEntry[]; links: Record<string, string> },
+  page: { settings: SiteSettings; entry: SiteEntry; html: string | null; image: boolean; state: Record<string, JsonValue>; pages: SiteEntry[]; links: Record<string, string>; read?: string | null },
 ): Response {
   const { settings, entry } = page;
   const path = sitePath(entry.kind, entry.slug);
@@ -130,6 +130,7 @@ export function sitePostPage(
     apex,
     shared: page.state,
     links: page.links,
+    ...(page.read ? { read: page.read } : {}),
   };
   // The stored copy leaves out the title the frame opens with (a feed shows a title of its own), so it is put
   // back here, unless the page opens with that heading itself. Without a stored copy there is still something

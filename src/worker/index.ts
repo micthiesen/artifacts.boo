@@ -64,6 +64,7 @@ import { personKey, validSlug, WORKSPACE_LIST_KEY, type DirectoryApi, type Works
 import type { HubApi, Workspace } from "./hub.ts";
 import { RESERVED_PAGE_SLUGS, feedXml, sitePath, sitemapXml, validSiteHost } from "./site.ts";
 import { siteFrameDocument, siteHead, siteHomePage, siteMissingPage, sitePostPage } from "./site-pages.ts";
+import { READ_TOKEN, siteViewOf } from "./site-views.ts";
 import type { Directory } from "./directory.ts";
 import type { Role } from "../shared/protocol.ts";
 
@@ -762,8 +763,9 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
 
 /**
  * A workspace's site on its own domain: anonymous and read-only. It serves the home page, published posts and
- * pages (with their frame, uploaded files and preview image), the feed, the sitemap and robots.txt, and nothing
- * else: no sign-in, API, MCP, workspace page or sync socket exists on this host, and no cookie is read or set.
+ * pages (with their frame, uploaded files and preview image), the feed, the sitemap and robots.txt, and takes
+ * a page's read beacon (site-views.ts), and nothing else: no sign-in, API, MCP, workspace page or sync socket
+ * exists on this host, and no cookie is read or set.
  * Everything comes from what was copied when a person published, so no address here can reach a draft.
  */
 async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute): Promise<Response> {
@@ -783,11 +785,28 @@ async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute):
   const apex = apexOrigin(env);
   const missing = () => finish(siteMissingPage());
   if (url.hostname !== site.canonical) return moved(`https://${site.canonical}${url.pathname}${url.search}`);
+  const path = url.pathname;
+  // A post or page's one beacon (site-views.ts): it says the page was read and carries nothing else. Another
+  // site's page can't send it (a browser marks that cross-site), and a malformed token never wakes the workspace.
+  if (path === "/_read" && request.method === "POST") {
+    const token = await readSmall(request, 200);
+    const from = request.headers.get("Sec-Fetch-Site");
+    if (!site.suspended && READ_TOKEN.test(token) && (from === null || from === "same-origin")) {
+      try {
+        await workspaceHub(env, site.slug).siteRead(token);
+      } catch (err) {
+        // Nobody waits on a beacon's answer.
+        console.error(err);
+      }
+    }
+    return finish(new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } }));
+  }
   if (request.method !== "GET" && request.method !== "HEAD") return finish(new Response("method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }));
   if (site.suspended) return missing();
-  const path = url.pathname;
   const origin = url.origin;
   const hub = workspaceHub(env, site.slug);
+  // Counted when the page's HTML is served: a GET navigation, sorted into people and bots.
+  const view = siteViewOf(request, site.canonical) ?? undefined;
   try {
     if (path === "/robots.txt") {
       return finish(new Response(`User-agent: *\nAllow: /\n\nSitemap: ${origin}/sitemap.xml\n`, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" } }));
@@ -796,7 +815,7 @@ async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute):
     if (path === "/archive" || path === "/archive/" || path === "/posts" || path === "/posts/") return moved(`${origin}/`);
     if (path === "/sitemap-index.xml") return moved(`${origin}/sitemap.xml`);
     if (path === "/") {
-      const index = await hub.siteIndex();
+      const index = await hub.siteIndex(view);
       return index ? finish(siteHomePage(origin, apex, index)) : missing();
     }
     if (path === "/feed.xml") {
@@ -846,12 +865,34 @@ async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute):
         }),
       );
     }
-    const page = await hub.sitePage(kind, slug);
+    const page = await hub.sitePage(kind, slug, view);
     return page ? finish(sitePostPage(origin, apex, page)) : missing();
   } catch (err) {
     console.error(err);
     return finish(new Response("Something went wrong. Try again in a moment.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }));
   }
+}
+
+/** A request body of at most `max` bytes as text; "" when it is bigger (read no further) or unreadable. */
+async function readSmall(request: Request, max: number): Promise<string> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  try {
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      size += r.value.byteLength;
+      if (size > max) {
+        void reader.cancel().catch(() => {});
+        return "";
+      }
+      text += decoder.decode(r.value, { stream: true });
+    }
+  } catch {
+    return "";
+  }
+  return text + decoder.decode();
 }
 
 /**

@@ -70,7 +70,7 @@ async function make(title = "Hello there", body = "FIRST words", owner = MIA): P
 const post = (id: string, body: Record<string, unknown>, cookie?: string, headers: Record<string, string> = {}) =>
   fetchAs(`${ACME}/api/a/${id}/site`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), cookie });
 
-const live = () => (h.hub.siteIndex()?.posts ?? []).map((p) => p.slug);
+const live = async () => ((await h.hub.siteIndex())?.posts ?? []).map((p) => p.slug);
 
 test("only a signed-in owner or admin on the artifact's page publishes: no agent, token, link session or operator call does", async () => {
   const id = await make();
@@ -105,21 +105,21 @@ test("only a signed-in owner or admin on the artifact's page publishes: no agent
     expect((await fetchAs(`${APEX}/api/admin/workspaces/acme/${path}`, { method: "POST", headers: OP, body: JSON.stringify({ id, ...publish }) })).status).toBe(404);
   }
   await fetchAs(`${APEX}/api/admin/workspaces/acme/site`, { method: "POST", headers: OP, body: JSON.stringify({ hosts: ["blog.example.org"], id, ...publish }) });
-  expect(live()).toEqual([]);
+  expect(await live()).toEqual([]);
   expect(await (await fetchAs(`${SITE}/`)).text()).toContain("Nothing published yet");
 
   // The owner, on the page, does; and so does a workspace admin.
   const done = await post(id, publish, await session(MIA));
   expect(done.status).toBe(200);
   expect(((await done.json()) as { site: { url: string; version: number } }).site).toMatchObject({ url: `${SITE}/posts/hello-there/`, version: 1 });
-  expect(live()).toEqual(["hello-there"]);
+  expect(await live()).toEqual(["hello-there"]);
   expect((await post(id, publish, await session(ADMIN))).status).toBe(200);
   // Unpublishing is the same door.
   expect((await post(id, { action: "unpublish" }, await session(ZED))).status).toBe(403);
   expect((await post(id, { action: "unpublish" }, scoped)).status).toBe(401);
-  expect(live()).toEqual(["hello-there"]);
+  expect(await live()).toEqual(["hello-there"]);
   expect((await post(id, { action: "unpublish" }, await session(MIA))).status).toBe(200);
-  expect(live()).toEqual([]);
+  expect(await live()).toEqual([]);
 });
 
 test("the site serves the published version only: a later save, upload or answer never reaches it", async () => {
@@ -360,7 +360,7 @@ test("what an agent suggests for a first publish fills the owner's form and noth
   expect(await overview()).toMatchObject({ state: null, proposal: { kind: "page", slug: "about", date: "2026-01-02" } });
   expect(await siteNow()).toEqual(before);
   expect(h.hub.siteState(id)).toBeNull();
-  expect(live()).toEqual(["taken"]);
+  expect(await live()).toEqual(["taken"]);
   // {} clears it.
   expect((await call("artifact_update", { id, site: {} })).text).toContain("Cleared");
   expect((await overview()).proposal).toBeUndefined();
@@ -419,7 +419,7 @@ test("backups, restores and exports carry the site: settings, what is published,
   await h.hub.sitePublish(id, ADMIN, { version: 1, date: "2020-01-02" }, ACME);
   const draft = await make("Draft", "body", ADMIN);
   h.hub.proposeSite(draft, { kind: "page", slug: "later" });
-  const before = { index: h.hub.siteIndex(), frame: await h.hub.siteFrame(id, 1) };
+  const before = { index: await h.hub.siteIndex(), frame: await h.hub.siteFrame(id, 1) };
   expect(before.index!.posts).toMatchObject([{ slug: "kept", date: "2020-01-02", version: 1 }]);
 
   expect(await h.hub.backup()).toEqual({ queued: true });
@@ -429,11 +429,11 @@ test("backups, restores and exports carry the site: settings, what is published,
   h.hub.setSiteSettings({ title: "Changed", credit: true });
   h.hub.proposeSite(draft, {});
   h.hub.delete(id);
-  expect(h.hub.siteIndex()!.posts).toEqual([]);
+  expect((await h.hub.siteIndex())!.posts).toEqual([]);
   await h.hub.restore(run);
   await runJobs(h);
 
-  expect(h.hub.siteIndex()).toEqual(before.index);
+  expect(await h.hub.siteIndex()).toEqual(before.index);
   expect(h.hub.siteSettings()).toEqual({ title: "Notes", description: "Things I wrote down", author: "Ada", credit: false });
   expect(await h.hub.siteFrame(id, 1)).toEqual(before.frame);
   expect(new Uint8Array(h.hub.siteAsset({ kind: "post", slug: "kept" }, "assets/a.png")!.data)).toEqual(PNG);
@@ -454,7 +454,7 @@ test("backups, restores and exports carry the site: settings, what is published,
   // An import must keep an admin.
   copy.hub.importRows("members", h.hub.exportPage("members").rows);
   await copy.hub.importEnd();
-  expect(copy.hub.siteIndex()!.posts).toMatchObject([{ slug: "kept", date: "2020-01-02" }]);
+  expect((await copy.hub.siteIndex())!.posts).toMatchObject([{ slug: "kept", date: "2020-01-02" }]);
   expect(copy.hub.siteSettings().title).toBe("Notes");
   expect(copy.hub.siteOverview(draft)!.proposal).toEqual({ kind: "page", slug: "later" });
   expect(new Uint8Array(copy.hub.siteAsset({ kind: "post", slug: "kept" }, "assets/a.png")!.data)).toEqual(PNG);

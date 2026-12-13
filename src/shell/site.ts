@@ -1,7 +1,8 @@
 // A site's post page (src/worker/site-pages.ts): hosts the published version's sandboxed frame. The reader is
 // anonymous and the page read-only: no socket, no session, and nothing a reader does is sent anywhere. What
 // they tick or type stays in this browser. Errors aren't reported either: this page has no API to take them.
-import { ARTICLE_ID_PREFIX, type FrameMessage, type JsonValue, type ShellMessage, type SiteBoot } from "../shared/protocol.ts";
+// The one thing it sends is that the page was read (countRead), without saying who or how.
+import { ARTICLE_ID_PREFIX, READ_AFTER_MS, type FrameMessage, type JsonValue, type ShellMessage, type SiteBoot } from "../shared/protocol.ts";
 import { KEYMAP, SHELL_CMDS, type Cmd } from "../shared/keys.ts";
 import { createListen, listenSupported, type Listen } from "./listen.ts";
 import { keysOn, note, onKey, onKeysChanged, runKey, setKeysWhere } from "./keys.ts";
@@ -337,12 +338,44 @@ function start(boot: SiteBoot) {
   host.append(iframe);
 }
 
+/**
+ * Tell the site once that this page was read: after READ_AFTER_MS on screen, added up while the tab is visible.
+ * The token is all it sends (src/worker/site-views.ts); nothing about scrolling, the pointer or the reader.
+ */
+function countRead(token: string) {
+  let shown = 0;
+  let since: number | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const send = () => {
+    document.removeEventListener("visibilitychange", update);
+    // Same origin, so the page's connect-src 'self' covers it; text/plain needs no preflight.
+    if (!navigator.sendBeacon?.("/_read", token)) void fetch("/_read", { method: "POST", body: token, keepalive: true }).catch(() => {});
+  };
+  function update() {
+    if (document.visibilityState === "visible") {
+      since ??= performance.now();
+      timer ??= setTimeout(send, Math.max(0, READ_AFTER_MS - shown));
+    } else {
+      if (since !== null) shown += performance.now() - since;
+      since = null;
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  }
+  document.addEventListener("visibilitychange", update);
+  update();
+}
+
 // Whatever stops the frame being set up (a boot record that can't be read, a browser missing something this
 // needs), the reader still gets the article: the stylesheet hid it expecting the frame.
+let boot: SiteBoot | undefined;
 try {
   // The script element by name: nothing in the article can be taken for it.
-  start(JSON.parse(document.querySelector("script#site-boot")!.textContent!) as SiteBoot);
+  boot = JSON.parse(document.querySelector("script#site-boot")!.textContent!) as SiteBoot;
+  start(boot);
 } catch {
   document.getElementById("frame-host")?.replaceChildren();
   showStored();
 }
+// Read with the frame or with the stored article alike.
+if (boot?.read) countRead(boot.read);

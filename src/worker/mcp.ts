@@ -6,6 +6,7 @@ import type { EventsResult, HubApi, PollInput, SourceInfo, SubscribeInput, Unsub
 import { EVENT_ERRORS, EVENT_TYPES, EVENTS_EXTENSION } from "./events.ts";
 import { ANCHOR_TARGET_MAX, type SiteProposal, type SiteState, type Thread } from "../shared/protocol.ts";
 import { sitePath } from "./site.ts";
+import { HOME, VIEWS_KEEP_DAYS, addDays, summarizeViews, utcDay, viewsText } from "./site-views.ts";
 import { isValidPrincipal, sharePrincipal } from "./principal.ts";
 import { describeCheck, describeView, describeWarnings, isDefaultView, type CheckView, type RenderCheck } from "./check.ts";
 import { toB64 } from "./snapshot.ts";
@@ -1217,6 +1218,67 @@ export const TOOLS: Tool[] = [
     run: async (args, { hub }) => {
       await hub.delete(String(args.id));
       return { text: `Deleted ${args.id}.` };
+    },
+  },
+  // ---- the workspace's site ------------------------------------------------------------
+  {
+    name: "site_views",
+    title: "artifacts.boo: who visited the site",
+    description:
+      "artifacts.boo: how many people opened the workspace's site and read what is on it, for the whole site or one page, by UTC day (default the last 7 days, today included): views and unique visitors (people only), reads (a visitor kept a post or page on screen for 15 seconds) and the read rate, bot views by kind (link previews, search, AI crawlers, feed readers, scripts), the top referring sites and countries, a per-day breakdown, and for the whole site each page's numbers. Counted without cookies or stored identifiers: visitors can't be followed from one day to the next, and only daily totals are kept (400 days). The owner's own visits are included. Workspace admins only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        page: { type: "string", description: 'Optional: one page, by artifact id, slug, address (e.g. "/posts/hello/" or its full URL) or "home" for the home page. Omit for the whole site.' },
+        from: { type: "string", description: "Optional first day, YYYY-MM-DD (UTC). Default: 6 days before to." },
+        to: { type: "string", description: "Optional last day, YYYY-MM-DD (UTC). Default: today." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    when: (ctx) => Boolean(ctx.admin),
+    run: async (args, { hub }) => {
+      const day = /^\d{4}-\d{2}-\d{2}$/;
+      for (const k of ["from", "to"] as const) {
+        // A real day: Date.parse takes 2026-02-30 and rolls it over.
+        if (args[k] !== undefined && (typeof args[k] !== "string" || !day.test(args[k]) || Number.isNaN(Date.parse(`${args[k]}T00:00:00Z`)) || utcDay(Date.parse(`${args[k]}T00:00:00Z`)) !== args[k])) {
+          return { isError: true, text: `${k} must be a day, YYYY-MM-DD.` };
+        }
+      }
+      const to = (args.to as string | undefined) ?? utcDay();
+      const from = (args.from as string | undefined) ?? addDays(to, -6);
+      if (from > to) return { isError: true, text: "from is after to." };
+      if (from < addDays(to, -(VIEWS_KEEP_DAYS - 1))) return { isError: true, text: `At most ${VIEWS_KEEP_DAYS} days at once; daily totals are kept that long.` };
+      const { hosts, rows, pages } = await hub.siteViews(from, to);
+      if (!hosts.length) return { isError: true, text: "This workspace has no site." };
+      const origin = `https://${hosts[0]}`;
+      const label = (key: string) => {
+        if (key === HOME) return "/ (home)";
+        const p = pages.find((e) => e.id === key);
+        return p ? `${sitePath(p.kind, p.slug)} ${quoted(p.title)}${p.live ? "" : " (unpublished)"}` : `${key} (deleted)`;
+      };
+      let page: string | null = null;
+      if (typeof args.page === "string" && args.page.trim()) {
+        const want = args.page.trim();
+        let path = want;
+        try {
+          path = new URL(want, origin).pathname;
+        } catch {
+          // a slug or id
+        }
+        const found =
+          want === HOME || path === "/" ? HOME
+          : pages.find((p) => p.id === want || sitePath(p.kind, p.slug) === path || sitePath(p.kind, p.slug) === `${path}/`)?.id
+            ?? pages.find((p) => p.slug === want.replace(/^\/+|\/+$/g, "").replace(/^posts\//, ""))?.id;
+        if (!found) return { isError: true, text: `Nothing on the site at ${quoted(want)}: give an artifact id, a slug, an address or "home".` };
+        page = found;
+      }
+      const summary = summarizeViews(rows, from, to, page);
+      const what = page === null ? `${hosts[0]}, whole site` : `${hosts[0]}${label(page)}`;
+      return {
+        text: viewsText(summary, what, label),
+        structured: { site: origin, page: page === null ? null : { key: page, label: label(page) }, ...summary, pages: summary.pages?.map((p) => ({ ...p, label: label(p.page) })) },
+      };
     },
   },
   // ---- support: about artifacts.boo itself ------------------------------------------

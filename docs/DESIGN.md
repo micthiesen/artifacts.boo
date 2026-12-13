@@ -204,8 +204,9 @@ archiving unpublishes, and deleting frees the address.
 **The site domain is public, anonymous and read-only.** It serves the home
 page, posts and pages, their uploaded files, a preview image, the RSS feed,
 the sitemap, `robots.txt`, the frame of the published version and the
-kit's static files, and nothing else: no sign-in, session cookie, API, MCP,
-comments, presence, viewers or activity. Hostnames are in the routing list
+kit's static files, and takes a post's read beacon (below), and nothing
+else: no sign-in, session cookie, API, MCP, comments, presence, viewers or
+activity. Hostnames are in the routing list
 in KV beside the workspaces, so a hostname nobody attached never reaches
 the directory or a workspace; extra hostnames redirect to the first. A
 suspended workspace's site answers 404. The site's pages are the second
@@ -232,10 +233,41 @@ for the day. When no slot is free or it fails, publishing still succeeds and
 the workspace's alarm retries (after a minute, ten minutes, an hour); until
 then the page shows the frame only and the feed item has no body.
 
+**Views are counted; visitors aren't followed.** The owner wants to know
+whether anyone came and read, not who (`src/worker/site-views.ts`). The
+Worker counts a view when it serves the HTML of the home page, a post or a
+page: a GET navigation that isn't a prefetch or prerender, so a script
+blocker can't hide it. Bots are counted apart by family (link previews,
+search, AI crawlers, feed readers, monitors, SEO, archives, headless
+browsers, scripts) from the user agent, and a navigation without
+Accept-Language counts as a bot; Cloudflare's bot score needs Enterprise Bot
+Management, which site zones don't have. A person's view keeps only the
+referring host (direct, internal or the host, never a path) and the
+country Cloudflare names. A unique visitor is a hash of the IP, user agent
+and workspace with a salt the workspace replaces on the first view of each
+UTC day, so nobody can be followed across days. At the next UTC midnight
+the workspace's alarm drops the salt even if nobody visits, and the day
+after it the day's hashes (`site_visitors`), which are never backed up.
+Only daily totals per page (`site_views`) are kept, for 400 days, and they
+stay when an artifact is deleted (the tool names it as deleted). Views
+alone don't make a workspace due for its nightly backup, so a restore can
+lose the totals since the last other change. A post or
+page sends one beacon (`POST /_read`) once it has been on screen for 15
+seconds; it carries the token its page was served with (day, page, visitor
+hash), so it counts only for a view that was recorded at least 10 seconds
+earlier, and once per visitor, page and day. That ties reads to views; it
+doesn't stop someone who fetches the page as a browser, from many user
+agents, from inflating views, visitors and reads. Nothing else leaves the
+reader's browser: no cookie, stored identifier, scroll or pointer. The
+site can't tell its owner from anyone else (its domain has no session), so
+the owner's own visits count. Workspace admins read the numbers with the
+`site_views` tool.
+
 **Cost follows readers.** Every site view reads the workspace's Durable
-Object; nothing is cached at the edge yet, and nothing runs while nobody
-reads. Edge caching of published pages is the first thing to add if a site
-gets real traffic.
+Object (the view is recorded in the same call); nothing is cached at the
+edge yet, and nothing runs while nobody reads. Edge caching of published
+pages is the first thing to add if a site gets real traffic, and then views
+must be counted before the cache.
 
 A site's hostnames are attached by the operator (the deploy makes each
 hostname's DNS record and route from `SITE_DOMAINS`, and the operator API

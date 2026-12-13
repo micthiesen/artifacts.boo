@@ -41,6 +41,7 @@ import { migrate, type Migration } from "./migrate.ts";
 import { randomId, type DirectoryApi, type WorkspaceRole, type WorkspaceStats } from "./directory.ts";
 import { b64url, timingSafeEqual } from "./session.ts";
 import { DATA_TABLES } from "./tables.ts";
+import { HOME, READ_MIN_MS, READ_TOKEN, REFERRERS_MAX, VIEWS_KEEP_DAYS, WHOLE_SITE, addDays, utcDay, type SiteView, type ViewRow } from "./site-views.ts";
 import {
   FEED_ITEMS,
   RESERVED_PAGE_SLUGS,
@@ -182,7 +183,7 @@ export type HubApi = AsyncMethods<
     | "resolveThread" | "deleteComment" | "activity" | "visit" | "readers" | "previewInfo" | "previewImage" | "watches" | "setWatch"
     | "joinDomains" | "setJoinDomains" | "setJoinDomain" | "autoJoin" | "eventsPoll" | "eventsSubscribe" | "eventsUnsubscribe" | "plan" | "setPlan" | "requestBackup" | "setPin" | "dismissSince" | "watchDefault" | "setWatchDefault" | "visibleCount" | "setFixCheckAt" | "feedbackFacts"
     | "uploadAsset" | "siteHosts" | "setSiteHosts" | "siteSettings" | "setSiteSettings" | "siteState" | "siteStates" | "siteOverview" | "proposeSite" | "sitePublish" | "siteUnpublish"
-    | "siteIndex" | "siteFeed" | "sitePage" | "siteFrame" | "siteAsset" | "siteImage"
+    | "siteIndex" | "siteFeed" | "sitePage" | "siteFrame" | "siteAsset" | "siteImage" | "siteRead" | "siteViews"
   >
 > & { fetch(request: Request): Promise<Response> };
 
@@ -238,7 +239,7 @@ const SITE_CAPTURE_RETRY_MS = [60_000, 10 * 60_000, 60 * 60_000];
 /** Tables keyed by artifact, cleared when an artifact is deleted. */
 const ARTIFACT_TABLES = [
   "blobs", "files", "history", "builds", "shares", "state", "errors", "checks", "assets", "sources", "events", "threads",
-  "comments", "reactions", "watches", "seen", "outbox", "pins", "site_posts", "site_assets", "site_proposals",
+  "comments", "reactions", "watches", "seen", "outbox", "pins", "site_posts", "site_assets", "site_proposals", "site_visitors",
 ];
 
 export const MIGRATIONS: Migration[] = [
@@ -403,6 +404,22 @@ export const MIGRATIONS: Migration[] = [
   // What an agent suggested for an artifact's first publish (proposeSite). The publish dialog starts from it;
   // nothing on the site reads it, and it goes when the artifact gets its address.
   (sql) => sql.exec(`CREATE TABLE site_proposals (artifact_id TEXT PRIMARY KEY, kind TEXT, slug TEXT, date TEXT, at TEXT NOT NULL)`),
+  // Site views (site-views.ts). site_views is each page's totals for a UTC day (artifact_id is "home" for the home
+  // page, and "" for the whole site's row, which holds only the day's unique visitors); kept VIEWS_KEEP_DAYS.
+  // site_visitors is the day's salted visitor hashes, one row per page a person opened (and one for the whole
+  // site), so a visitor counts once and reads once: rows older than yesterday go as soon as a new day starts,
+  // and nothing backs them up.
+  (sql) =>
+    sql.exec(`
+      CREATE TABLE site_views (
+        day TEXT NOT NULL, artifact_id TEXT NOT NULL, views INTEGER NOT NULL DEFAULT 0, bot_views INTEGER NOT NULL DEFAULT 0,
+        uniques INTEGER NOT NULL DEFAULT 0, reads INTEGER NOT NULL DEFAULT 0,
+        referrers TEXT NOT NULL DEFAULT '{}', countries TEXT NOT NULL DEFAULT '{}', bots TEXT NOT NULL DEFAULT '{}',
+        PRIMARY KEY (day, artifact_id));
+      CREATE TABLE site_visitors (
+        day TEXT NOT NULL, artifact_id TEXT NOT NULL, visitor TEXT NOT NULL, at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, artifact_id, visitor));
+    `),
 ];
 
 /** Links to other artifacts in this workspace, from file contents: /a/<id> (absolute or relative). */
@@ -1799,6 +1816,8 @@ export class Workspace extends DurableObject {
         await resolveUnanswered(this.hubEnv as unknown as SupportEnv, this as unknown as HubApi);
       });
     }
+    // A quiet site still loses yesterday's salt and older visitor hashes at midnight (siteViewsExpireAt).
+    await step("site views", async () => this.sitePurgeViews(utcDay()));
     await step("sources", async () => {
       const sourcesAt = this.nextSourceAt();
       if (sourcesAt !== null && sourcesAt <= Date.now()) await this.refreshSources();
@@ -1858,6 +1877,8 @@ export class Workspace extends DurableObject {
     if (prune) times.push(Number(prune));
     const fixCheck = this.setting("fix_check_at");
     if (fixCheck) times.push(Number(fixCheck));
+    const views = this.siteViewsExpireAt();
+    if (views !== null) times.push(views);
     const job = this.job();
     if (job && job.kind !== "import") times.push(job.retryAt ? Date.parse(job.retryAt) : Date.now());
     else if (!job && this.setting("jobs_next")) times.push(Date.now());
@@ -2293,9 +2314,10 @@ export class Workspace extends DurableObject {
     return this.ready && !this.setting("destroyed") && this.siteHosts().length > 0;
   }
 
-  /** The site's lists (home page, sitemap): posts newest first, pages by title. Null when there is no site. */
-  siteIndex(): { settings: SiteSettings; posts: SiteEntry[]; pages: SiteEntry[] } | null {
+  /** The site's lists (home page, sitemap): posts newest first, pages by title. Null when there is no site. With a view, the home page was opened. */
+  async siteIndex(view?: SiteView): Promise<{ settings: SiteSettings; posts: SiteEntry[]; pages: SiteEntry[] } | null> {
     if (!this.siteUp()) return null;
+    if (view) await this.siteRecordView(HOME, view);
     const entries = this.siteEntries();
     return { settings: this.siteSettings(), posts: entries.filter((e) => e.kind === "post"), pages: sitePages(entries) };
   }
@@ -2310,15 +2332,20 @@ export class Workspace extends DurableObject {
     return { settings: this.siteSettings(), posts };
   }
 
-  /** One published page, with what its shell needs. Null when nothing is published at that address. */
-  sitePage(kind: SiteKind, slug: string) {
+  /**
+   * One published page, with what its shell needs. Null when nothing is published at that address. With a view,
+   * someone opened it: `read` is then the token its read beacon sends (null for a bot).
+   */
+  async sitePage(kind: SiteKind, slug: string, view?: SiteView) {
     if (!this.siteUp()) return null;
     const r = this.sql
       .exec(`SELECT artifact_id, kind, slug, version, date, published_at, title, description, html, state, og IS NOT NULL AS has_og FROM site_posts WHERE kind = ? AND slug = ? AND live = 1`, kind, slug)
       .toArray()[0];
     if (!r) return null;
+    const read = view ? await this.siteRecordView(r.artifact_id as string, view) : null;
     const entries = this.siteEntries();
     return {
+      read,
       settings: this.siteSettings(),
       entry: toSiteEntry(r),
       html: (r.html as string | null) ?? null,
@@ -2328,6 +2355,117 @@ export class Workspace extends DurableObject {
       // Links between published artifacts open on the site.
       links: Object.fromEntries(entries.map((e) => [e.id, sitePath(e.kind, e.slug)])),
     };
+  }
+
+  // ---- site views (site-views.ts): daily totals, no identifiers kept past the next day ----------------------
+
+  /**
+   * Today's salt. The day's first view makes a new one, which replaces yesterday's (so no hash can be made for
+   * an earlier day again), drops visitor rows older than yesterday and totals older than VIEWS_KEEP_DAYS.
+   * Yesterday's visitor rows stay one more day so a read sent just after midnight still finds its view.
+   */
+  private siteViewSalt(today: string): { salt: string; fresh: boolean } {
+    const kept = JSON.parse(this.setting("site_view_salt") ?? "null") as { day: string; salt: string } | null;
+    if (kept?.day === today) return { salt: kept.salt, fresh: false };
+    this.sitePurgeViews(today);
+    const salt = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    this.setSetting("site_view_salt", JSON.stringify({ day: today, salt }));
+    return { salt, fresh: true };
+  }
+
+  /** Forget an earlier day's salt, visitor hashes older than yesterday, and totals past VIEWS_KEEP_DAYS. */
+  private sitePurgeViews(today: string) {
+    const kept = JSON.parse(this.setting("site_view_salt") ?? "null") as { day: string } | null;
+    if (kept && kept.day < today) this.setSetting("site_view_salt", null);
+    this.sql.exec(`DELETE FROM site_visitors WHERE day < ?`, addDays(today, -1));
+    this.sql.exec(`DELETE FROM site_views WHERE day < ?`, addDays(today, -VIEWS_KEEP_DAYS));
+  }
+
+  /**
+   * The next UTC midnight while a salt or visitor hashes are held, so they go on time with no visitors to
+   * trigger it; null once nothing is (then a quiet site costs nothing). Totals expire with the next view.
+   */
+  private siteViewsExpireAt(): number | null {
+    const held = this.setting("site_view_salt") !== null || this.sql.exec(`SELECT 1 FROM site_visitors LIMIT 1`).toArray().length > 0;
+    return held ? Date.parse(`${addDays(utcDay(), 1)}T00:00:00Z`) : null;
+  }
+
+  /** Count one view of a page (HOME or an artifact id). Returns the read token for a person on a post or page. */
+  private async siteRecordView(page: string, view: SiteView): Promise<string | null> {
+    const day = utcDay();
+    const { salt, fresh } = this.siteViewSalt(day);
+    // So the salt goes at midnight even if nobody else comes.
+    if (fresh) await this.armAlarm();
+    if (view.bot) {
+      this.siteBump(day, page, { botViews: 1, bot: view.bot });
+      return null;
+    }
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}\n${this.info().slug}\n${view.who}`));
+    const visitor = b64url(new Uint8Array(digest).slice(0, 16));
+    // Nothing below awaits, so two views at once can't both count as the visitor's first.
+    const first = (p: string) =>
+      this.sql.exec(`INSERT INTO site_visitors (day, artifact_id, visitor, at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`, day, p, visitor, Date.now()).rowsWritten > 0;
+    if (first(WHOLE_SITE)) this.siteBump(day, WHOLE_SITE, { uniques: 1 });
+    this.siteBump(day, page, { views: 1, uniques: first(page) ? 1 : 0, referrer: view.referrer, country: view.country });
+    return page === HOME ? null : `${day}.${page}.${visitor}`;
+  }
+
+  private siteBump(day: string, page: string, add: { views?: number; botViews?: number; uniques?: number; reads?: number; referrer?: string; country?: string | null; bot?: string }) {
+    const row = this.sql.exec(`SELECT referrers, countries, bots FROM site_views WHERE day = ? AND artifact_id = ?`, day, page).toArray()[0];
+    const count = (json: unknown, key: string | null | undefined, cap = Infinity) => {
+      const counts = JSON.parse((json as string | undefined) ?? "{}") as Record<string, number>;
+      if (key) {
+        const k = Object.hasOwn(counts, key) || Object.keys(counts).length < cap ? key : "other";
+        counts[k] = (counts[k] ?? 0) + 1;
+      }
+      return JSON.stringify(counts);
+    };
+    this.sql.exec(
+      `INSERT INTO site_views (day, artifact_id, views, bot_views, uniques, reads, referrers, countries, bots) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (day, artifact_id) DO UPDATE SET views = views + excluded.views, bot_views = bot_views + excluded.bot_views,
+         uniques = uniques + excluded.uniques, reads = reads + excluded.reads, referrers = excluded.referrers, countries = excluded.countries, bots = excluded.bots`,
+      day, page, add.views ?? 0, add.botViews ?? 0, add.uniques ?? 0, add.reads ?? 0,
+      count(row?.referrers, add.referrer, REFERRERS_MAX), count(row?.countries, add.country), count(row?.bots, add.bot),
+    );
+  }
+
+  /**
+   * A post or page's read beacon. It counts only for a view this workspace recorded (the token carries that
+   * view's day, page and visitor hash, which can't be made without the day's salt), at least READ_MIN_MS after
+   * it, and once per visitor, page and day.
+   */
+  siteRead(token: string): boolean {
+    const m = READ_TOKEN.exec(token);
+    if (!m || !this.siteUp()) return false;
+    const [, day, page, visitor] = m;
+    const counted = this.sql.exec(
+      `UPDATE site_visitors SET read = 1 WHERE day = ? AND artifact_id = ? AND visitor = ? AND read = 0 AND at <= ?`, day, page, visitor, Date.now() - READ_MIN_MS,
+    ).rowsWritten > 0;
+    if (counted) this.siteBump(day, page, { reads: 1 });
+    return counted;
+  }
+
+  /** The site's daily totals over [from, to], with every page that ever had an address (for names). */
+  siteViews(from: string, to: string): { hosts: string[]; rows: ViewRow[]; pages: { id: string; kind: SiteKind; slug: string; title: string; live: boolean }[] } {
+    const rows = this.sql
+      .exec(`SELECT * FROM site_views WHERE day >= ? AND day <= ? ORDER BY day, artifact_id`, from, to)
+      .toArray()
+      .map((r) => ({
+        day: r.day as string,
+        page: r.artifact_id as string,
+        views: r.views as number,
+        botViews: r.bot_views as number,
+        uniques: r.uniques as number,
+        reads: r.reads as number,
+        referrers: JSON.parse(r.referrers as string) as Record<string, number>,
+        countries: JSON.parse(r.countries as string) as Record<string, number>,
+        bots: JSON.parse(r.bots as string) as Record<string, number>,
+      }));
+    const pages = this.sql
+      .exec(`SELECT artifact_id, kind, slug, title, live FROM site_posts ORDER BY first_at`)
+      .toArray()
+      .map((r) => ({ id: r.artifact_id as string, kind: r.kind as SiteKind, slug: r.slug as string, title: r.title as string, live: Boolean(r.live) }));
+    return { hosts: this.siteHosts(), rows, pages };
   }
 
   /**

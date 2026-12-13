@@ -15,7 +15,9 @@ the first publish's kind, address and date (`artifact_update` with `site`,
 below): the owner's form opens filled in, and they still decide.
 
 Where the workspace has a site, `artifact_read` without a path says where the
-artifact stands on it. Where it has none there is no Site tab, and nothing to
+artifact stands on it. Once it is up, `site_views` (workspace admins) says how
+many people opened it, how many read it, where they came from, and how many
+views were bots. Where it has none there is no Site tab, and nothing to
 publish to until whoever runs the service attaches a domain.
 
 ## Write one
