@@ -1231,14 +1231,25 @@ select.input, select.om-select, .profile select {
 
 /* ---- A workspace's site (src/worker/site-pages.ts, src/shell/site.ts) ----------------
    Public pages on the site's own domain: a home page of ruled rows, and a slim shell around a published page. */
-.site-home { padding-top: 4rem; }
+/* iOS enlarges text in landscape unless told not to. */
+html:has(> body.site-page) { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* A page that scrolls as a whole is at least one screen tall, so a short one keeps its footer at the bottom of
+   the screen instead of partway down it. 100% is the screen with the browser's bars showing (iOS's small
+   viewport), so a short page never scrolls just to reach its footer. */
+body.site-flow { display: flex; flex-direction: column; height: auto; min-height: 100%; }
+body.site-flow > main { flex: 1 0 auto; }
+body.site-flow > .site-footer { flex: none; width: 100%; }
+.site-home { padding-top: 4rem; padding-bottom: 2.5rem; }
 .site-lede { margin: -.75rem 0 2rem; max-width: 36rem; color: var(--muted-fg); font-size: 16px; line-height: 1.6; }
 .site-when { color: var(--muted-fg); font-size: 13px; font-variant-numeric: tabular-nums; }
 .site-list .desc { -webkit-line-clamp: 3; }
 .site-footer {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1.25rem;
-  max-width: 46rem; margin: 0 auto; padding: 0 1.25rem 2.5rem; font-size: 13px;
+  max-width: 46rem; margin: 0 auto; padding: .5rem 1.25rem calc(.75rem + env(safe-area-inset-bottom)); font-size: 13px;
 }
+/* Ruled at the width of the rows above it, not across the footer's padding. */
+body.site-flow > .site-footer { position: relative; }
+body.site-flow > .site-footer::before { content: ""; position: absolute; top: 0; left: 1.25rem; right: 1.25rem; border-top: 1px solid var(--border); }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 0 1.1rem; min-width: 0; }
 /* Tall enough to tap; the text itself stays small. */
 .site-footer a { display: inline-flex; align-items: center; gap: .45rem; min-height: 2rem; color: var(--muted-fg); transition: color var(--motion-fast); }
@@ -1248,6 +1259,11 @@ select.input, select.om-select, .profile select {
 @media (max-width: 560px) {
   .site-home { padding-top: 2.5rem; }
   .site-footer { padding-left: 1rem; padding-right: 1rem; }
+  body.site-flow > .site-footer::before { left: 1rem; right: 1rem; }
+}
+/* On the narrowest phones the credit says just the product's name, so links and credit share one line. */
+@media (max-width: 359px) {
+  .site-credit-made { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 
 /* A published page. Without scripts it is the stored article, and the page scrolls as a whole. */

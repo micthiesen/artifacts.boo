@@ -9,7 +9,11 @@ import { sitePath, type SiteEntry, type SiteSettings } from "./site.ts";
 
 const day = (date: string, month: "short" | "long" = "short") => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { year: "numeric", month, day: "numeric", timeZone: "UTC" });
 
-function siteDocument(opts: { title: string; head: string; body: string; csp: string; status?: number; robots?: string }): Response {
+/**
+ * flow: the page scrolls as a whole and its footer sits at the bottom of the screen when the page is shorter
+ * (the home page, not found). A post page's shell lays itself out instead.
+ */
+function siteDocument(opts: { title: string; head: string; body: string; csp: string; status?: number; robots?: string; flow?: boolean }): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -25,7 +29,7 @@ ${DARK_HEAD}
 ${INTER_PRELOAD}
 <link rel="alternate" type="application/rss+xml" title="RSS" href="/feed.xml">
 ${opts.head}</head>
-<body>${opts.body}</body>
+<body class="site-page${opts.flow ? " site-flow" : ""}">${opts.body}</body>
 </html>`;
   return new Response(html, {
     status: opts.status ?? 200,
@@ -43,7 +47,7 @@ ${opts.head}</head>
 
 function footer(settings: SiteSettings, pages: SiteEntry[], apex: string): string {
   const links = [`<a href="/">Home</a>`, ...pages.map((p) => `<a href="${sitePath(p.kind, p.slug)}">${escapeHtml(p.title)}</a>`), `<a href="/feed.xml">RSS</a>`];
-  const credit = settings.credit ? `<a class="site-credit" href="${escapeHtml(apex)}/">${GHOST}<span>Made with ${PRODUCT}</span></a>` : "";
+  const credit = settings.credit ? `<a class="site-credit" href="${escapeHtml(apex)}/">${GHOST}<span><span class="site-credit-made">Made with </span>${PRODUCT}</span></a>` : "";
   return `<footer class="site-footer"><nav aria-label="Site">${links.join("")}</nav>${credit}</footer>`;
 }
 
@@ -85,6 +89,7 @@ export function siteHomePage(origin: string, apex: string, site: { settings: Sit
     }${rows ? `<ul class="list site-list">\n${rows}\n</ul>` : `<p class="muted">Nothing published yet.</p>`}</main>
 ${footer(settings, pages, apex)}`,
     csp: PAGE_CSP,
+    flow: true,
   });
 }
 
@@ -167,6 +172,7 @@ export function siteMissingPage(): Response {
     body: `<main class="content"><section class="empty"><h1>Not found</h1><p class="muted">There's nothing at this address.</p><p><a class="button" href="/">Home</a></p></section></main>`,
     csp: PAGE_CSP,
     status: 404,
+    flow: true,
   });
 }
 
