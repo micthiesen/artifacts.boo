@@ -36,6 +36,7 @@
 
 import { prefersStill, viewWidth, WispBody, type Point } from "../shared/wisp-body.ts";
 import { WispPilot } from "../shared/wisp-pilot.ts";
+import { view } from "./viewport.ts";
 
 export type WispMood = "tracking" | "resting" | "waiting";
 
@@ -74,7 +75,12 @@ const floating = () => mood !== "tracking" || !(target instanceof Range) || park
 
 /** The page's scroll: the wisp lives on the page (so scrolling carries it along), and is drawn at page minus scroll. */
 const scroll = (): Point => ({ x: scrollX, y: scrollY });
-let lastScroll: Point = { x: 0, y: 0 };
+/**
+ * Where the screen is on the page. The same as the scroll when the frame scrolls itself; on a site page the
+ * frame doesn't scroll (the page around it does) and the screen is the band of it the shell says is visible.
+ */
+const screen = (): Point => ({ x: scrollX, y: scrollY + view().top });
+let lastScreen: Point = { x: 0, y: 0 };
 /** True while the word being read is scrolled out of view and the wisp waits at the screen's edge. */
 let parked = false;
 /** Follow is on: the page scrolls to keep the reading in view, so a word just off screen is about to be on it. */
@@ -117,7 +123,8 @@ function spot(): Point {
   parked = false;
   cramped = false;
   // Leaving: down past the bottom edge, under the tray.
-  if (leaving) return { x: pilot.motion.pos.x, y: sc.y + innerHeight + 40 };
+  const v = view();
+  if (leaving) return { x: pilot.motion.pos.x, y: sc.y + v.bottom + 40 };
   let p: Point | null = null;
   if (target instanceof Range) {
     const r = target.getClientRects()[0] ?? target.getBoundingClientRect();
@@ -127,13 +134,13 @@ function spot(): Point {
       const gap = lineGap(target, r.height);
       fit = Math.min(R_TRACK, Math.max(3, gap + 1));
       const above = { x: r.left + r.width / 2, y: r.top - gap - 1 };
-      if (!following && (r.bottom < 0 || r.top > innerHeight)) {
+      if (!following && (r.bottom < v.top || r.top > v.bottom)) {
         // Out of view because the reader scrolled away (Follow is off): wait at that edge, in the margin (or
         // over the column's start on a narrow screen), on screen. It doesn't follow each word along the edge;
         // it keeps watch until the reading scrolls back. (With Follow on, the page is about to bring the word
         // into view, and the wisp, which lives on the page, simply flies to it.)
         parked = true;
-        const y = r.bottom < 0 ? EDGE + R_FLOAT : innerHeight - EDGE - R_FLOAT;
+        const y = r.bottom < v.top ? v.top + EDGE + R_FLOAT : v.bottom - EDGE - R_FLOAT;
         p = { x: margin ?? EDGE + R_FLOAT, y };
       } else if (mood === "waiting") {
         // Waiting for the voice mid-reading (the next sentence isn't ready yet): it hovers right where it
@@ -178,12 +185,13 @@ function frame(now: number) {
   last = now;
   clock += dt;
   const sc = scroll();
+  const on = screen();
   // Waiting at the screen's edge, it stays put on screen while the page scrolls under it.
   if (parked) {
-    pilot.shift(sc.x - lastScroll.x, sc.y - lastScroll.y);
-    body.shift(sc.x - lastScroll.x, sc.y - lastScroll.y);
+    pilot.shift(on.x - lastScreen.x, on.y - lastScreen.y);
+    body.shift(on.x - lastScreen.x, on.y - lastScreen.y);
   }
-  lastScroll = sc;
+  lastScreen = on;
   const goal = spot();
   floated = floating() ? floated + dt : 0;
   const size = floating() && !cramped ? R_FLOAT : fit;
@@ -201,7 +209,7 @@ function frame(now: number) {
   const trace = globalThis as { __wispTrace?: unknown[] };
   if (trace.__wispTrace) trace.__wispTrace.push({ t: now, x: pilot.motion.pos.x, y: pilot.motion.pos.y, gx: goal.x, gy: goal.y, mood, parked });
   // Gone under the tray: stop.
-  if (leaving && body.head.y - sc.y > innerHeight + 30) return finishLeaving();
+  if (leaving && body.head.y - sc.y > view().bottom + 30) return finishLeaving();
   const bobbing = floating() && !still && floated <= DOZE_AFTER + DOZE_EASE;
   if (landing || leaving || bobbing || !pilot.motion.settled || !body.gathered(size)) raf = requestAnimationFrame(frame);
 }
@@ -227,9 +235,10 @@ export function wispArrive() {
   }
   if (present && !leaving) return;
   if (!present) {
-    lastScroll = scroll();
+    lastScreen = screen();
     lastSpot = null;
-    const start = { x: viewWidth() / 2 + lastScroll.x, y: innerHeight + 24 + lastScroll.y };
+    const sc = scroll();
+    const start = { x: viewWidth() / 2 + sc.x, y: view().bottom + 24 + sc.y };
     // Its first spot is a flight from here, up out from behind the tray.
     pilot.place(start, true);
     body.place(start);
@@ -257,7 +266,8 @@ export function wispLeave() {
  */
 function wordSpot(range: Range, followed: boolean): Point | null {
   const r = range.getClientRects()[0] ?? range.getBoundingClientRect();
-  if (!r || (!r.width && !r.height) || (!followed && (r.bottom < 0 || r.top > innerHeight))) return null;
+  const v = view();
+  if (!r || (!r.width && !r.height) || (!followed && (r.bottom < v.top || r.top > v.bottom))) return null;
   const gap = lineGap(range, r.height);
   return { x: Math.min(viewWidth() - EDGE, Math.max(EDGE, r.left + r.width / 2)) + scrollX, y: r.top - gap - 1 + scrollY };
 }

@@ -15,6 +15,7 @@ import { collectSpeech, markSpeaking, markWord, speakFollow, speakMode, speakSta
 import { setSoundsEnabled } from "../shared/sound.ts";
 import { installKeys, runKey, setKeysOn } from "./keys.ts";
 import { rememberColours } from "../shared/who.ts";
+import { connectViewport, pageUserAt, reportHeight, revealInPage, setViewport } from "./viewport.ts";
 
 const LS_PREFIX = "ls:";
 
@@ -115,7 +116,7 @@ function showErrorToast(message: string) {
     el.id = "art-error-toast";
     el.setAttribute("role", "alert");
     el.className =
-      "fixed right-4 bottom-4 left-4 z-[100] mx-auto max-w-xl rounded-lg border border-negative/35 bg-popover px-4 py-3 text-sm text-foreground shadow-pop sm:left-auto";
+      "fixed right-4 bottom-[calc(var(--art-vb,0px)+1rem)] left-4 z-[100] mx-auto max-w-xl rounded-lg border border-negative/35 bg-popover px-4 py-3 text-sm text-foreground shadow-pop sm:left-auto";
     document.body.appendChild(el);
     const close = document.createElement("button");
     close.textContent = "Dismiss";
@@ -278,6 +279,11 @@ export async function boot(options: BootOptions = {}): Promise<void> {
     document.body.classList.add("h-full");
     rootEl.classList.add("h-full");
   }
+  // A site's published document (not an app, which lays itself out in one screen): the frame is as tall as the
+  // page and the site's own page scrolls (src/kit/viewport.ts).
+  const pageScroll = !check && Boolean(bootData.site) && markdown;
+  if (pageScroll) document.documentElement.setAttribute("data-page-scroll", "");
+  connectViewport(send);
 
   // Shim storage before any artifact code runs: the real one throws in an opaque origin.
   const shims = options.shims === false ? null : installStorageShims();
@@ -300,7 +306,7 @@ export async function boot(options: BootOptions = {}): Promise<void> {
     const el = sectionElement(target);
     if (!el) return;
     ev.preventDefault();
-    el.scrollIntoView({ block: "start" });
+    revealInPage(el);
   });
 
   window.addEventListener("message", (ev: MessageEvent) => {
@@ -351,6 +357,9 @@ export async function boot(options: BootOptions = {}): Promise<void> {
       case "focus":
         stopHolding?.();
         whenRendered(() => focusThread(msg.thread));
+        break;
+      case "viewport":
+        if (pageScroll && typeof msg.top === "number" && typeof msg.height === "number") setViewport({ top: msg.top, height: msg.height }, msg.user === true);
         break;
       case "scroll":
         whenRendered(() => scrollToSection(msg.target, 30, typeof msg.or === "string" ? msg.or : undefined));
@@ -422,6 +431,7 @@ export async function boot(options: BootOptions = {}): Promise<void> {
     installAnnotations(rootEl, send);
     installKeys(rootEl, send);
   }
+  if (pageScroll) reportHeight(document.documentElement);
   // Give the first render (and lazy charts) a moment before anchoring. A check needs this too: its section scroll waits for it.
   setTimeout(() => {
     rendered = true;
@@ -477,12 +487,17 @@ function scrollToSection(target: string, tries = 30, or?: string) {
     if (tries > 0) scrollTimer = setTimeout(() => scrollToSection(target, tries - 1, or), 100);
     return;
   }
-  el.scrollIntoView({ block: "start" });
+  revealInPage(el);
   // Pictures and late components above the section are still taking their room, and each one pushes it down
   // the page: hold it in place for a few seconds, or until the reader moves the page themselves.
   const root = document.getElementById("root");
   if (!root || typeof ResizeObserver === "undefined") return;
-  const hold = new ResizeObserver(() => el.isConnected && el.scrollIntoView({ block: "start" }));
+  const since = Date.now();
+  const hold = new ResizeObserver(() => {
+    // The reader moved the site's page themselves (outside the frame, where no event here sees it).
+    if (pageUserAt() > since) return stop();
+    if (el.isConnected) revealInPage(el);
+  });
   hold.observe(root);
   const moved = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
   const stop = () => {

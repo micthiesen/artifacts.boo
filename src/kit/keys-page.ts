@@ -14,6 +14,7 @@ import { speakFrom, speakJumpTo } from "./speak.ts";
 import { rowAcross, rowsOf, rowStep, type Box } from "./keys-geometry.ts";
 import { runKeyWidget } from "./key-widget.ts";
 import { keysMode, keysRoot, note, sendKey as send, setKeysMode, showcmd } from "./keys.ts";
+import { pageScrolls, revealInPage, scrollPage, scrollPageEnd, view } from "./viewport.ts";
 
 /** What counts as a block. The innermost one is the cursor's stop; the atomic ones are stops whole. */
 const BLOCKS = "h1,h2,h3,h4,h5,h6,p,li,pre,table,blockquote,figure,dt,dd,summary,[data-speak],[role=note],[data-b]";
@@ -167,7 +168,7 @@ function folded(el: Element): boolean {
 function at(list: Element[]): { i: number; fresh: boolean } {
   const i = cursor?.isConnected ? list.indexOf(cursor) : -1;
   if (i >= 0) return { i, fresh: false };
-  const top = Math.max(0, keysRoot().getBoundingClientRect().top);
+  const top = Math.max(view().top, keysRoot().getBoundingClientRect().top);
   const first = list.findIndex((el) => el.getBoundingClientRect().bottom > top + 4);
   // Everything is above the screen (scrolled past the end): the last block.
   return { i: first < 0 ? list.length - 1 : first, fresh: true };
@@ -253,11 +254,18 @@ function reveal(el: Element, jump: boolean) {
   // An app's own scrolling pane: let the browser work out the panes.
   if (scroller !== window) return el.scrollIntoView({ block: jump ? "center" : "nearest", inline: "nearest", behavior: "instant" });
   const r = el.getBoundingClientRect();
-  const room = Math.min(96, innerHeight / 6);
-  if (r.top >= room && r.bottom <= innerHeight - room) return;
-  const tall = r.height > innerHeight - 2 * room;
-  if (jump || tall) scrollBy({ top: r.top - (tall ? room : innerHeight / 3), behavior: "instant" });
-  else el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  const v = view();
+  const room = Math.min(96, v.height / 6);
+  if (r.top >= v.top + room && r.bottom <= v.bottom - room) return;
+  const tall = r.height > v.height - 2 * room;
+  if (jump || tall) scrollPage(r.top - v.top - (tall ? room : v.height / 3));
+  else revealInPage(el, "nearest");
+}
+
+/** Scroll what holds a block (an app's pane, or the page) by `by` px. */
+function scrollHolder(holder: Element | Window, by: number) {
+  if (holder === window) scrollPage(by);
+  else (holder as Element).scrollBy({ top: by, behavior: "instant" });
 }
 
 /** The element that scrolls this block: an app's own scrolling pane (or body), or the page. */
@@ -271,7 +279,7 @@ function scrollerOf(el: Element | null): Element | Window {
 
 function step(dir: 1 | -1, n: number) {
   const list = blocks();
-  if (!list.length) return scrollerOf(keysRoot().firstElementChild).scrollBy({ top: dir * n * 0.15 * innerHeight, behavior: "instant" });
+  if (!list.length) return scrollHolder(scrollerOf(keysRoot().firstElementChild), dir * n * 0.15 * view().height);
   let { i, fresh } = at(list);
   // The first press shows where you are; a count goes on from there.
   if (fresh) n -= 1;
@@ -280,8 +288,9 @@ function step(dir: 1 | -1, n: number) {
   for (let k = 0; k < n; k++) {
     // A block taller than the screen scrolls through before the cursor moves on.
     const r = list[i]!.getBoundingClientRect();
-    if (r.height > innerHeight * 0.6 && (dir > 0 ? r.bottom > innerHeight - 8 : r.top < 8)) {
-      scrollerOf(list[i]!).scrollBy({ top: (dir * innerHeight) / 3, behavior: "instant" });
+    const v = view();
+    if (r.height > v.height * 0.6 && (dir > 0 ? r.bottom > v.bottom - 8 : r.top < v.top + 8)) {
+      scrollHolder(scrollerOf(list[i]!), (dir * v.height) / 3);
       continue;
     }
     // Down or up a row: blocks side by side (Stat cells, cards, columns) are crossed with h and l instead.
@@ -301,8 +310,13 @@ function step(dir: 1 | -1, n: number) {
 
 function half(dir: 1 | -1, n: number) {
   const list = blocks();
-  const y = cursor?.isConnected ? cursor.getBoundingClientRect().top : innerHeight / 3;
-  scrollerOf(cursor ?? list[0] ?? keysRoot().firstElementChild).scrollBy({ top: (dir * n * innerHeight) / 2, behavior: "instant" });
+  const v = view();
+  const by = (dir * n * v.height) / 2;
+  const holder = scrollerOf(cursor ?? list[0] ?? keysRoot().firstElementChild);
+  // Where the cursor should be afterwards. When the site's page scrolls (viewport.ts) the frame's own boxes
+  // don't move, so the spot moves down the frame by the scroll instead.
+  const y = (cursor?.isConnected ? cursor.getBoundingClientRect().top : v.top + v.height / 3) + (holder === window && pageScrolls() ? by : 0);
+  scrollHolder(holder, by);
   if (!list.length) return;
   // The cursor keeps its place on screen, as in vim.
   let best = list[0]!;
@@ -392,7 +406,8 @@ function moveAcross(dir: 1 | -1): boolean {
 
 function scrollEnd(dir: 1 | -1, from: Element | null = keysRoot().firstElementChild) {
   const scroller = scrollerOf(from);
-  scroller.scrollTo({ top: dir < 0 ? 0 : (scroller === window ? document.documentElement : (scroller as Element)).scrollHeight, behavior: "instant" });
+  if (scroller === window) return scrollPageEnd(dir);
+  scroller.scrollTo({ top: dir < 0 ? 0 : (scroller as Element).scrollHeight, behavior: "instant" });
 }
 
 function section(dir: 1 | -1, n: number) {
@@ -694,9 +709,10 @@ function paintHits() {
     if (block !== cursor) setCursor(block);
   }
   const r = range.getBoundingClientRect();
-  if (r.top < 64 || r.bottom > innerHeight - 64) {
+  const v = view();
+  if (r.top < v.top + 64 || r.bottom > v.bottom - 64) {
     const scroller = scrollerOf(el);
-    if (scroller === window) scrollBy({ top: r.top - innerHeight / 3, behavior: "instant" });
+    if (scroller === window) scrollPage(r.top - v.top - v.height / 3);
     else el?.scrollIntoView({ block: "center", behavior: "instant" });
   }
   if (findBar?.hidden !== false) note(label);

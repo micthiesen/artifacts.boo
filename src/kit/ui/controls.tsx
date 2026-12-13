@@ -302,7 +302,7 @@ export function DialogContent({ className, children, showClose = true, ...props 
       <BaseDialog.Popup
         className={cn(
           surface,
-          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-xl p-6 transition-[transform,opacity] duration-(--motion-base)",
+          "fixed top-[calc(var(--art-vt,0px)+var(--art-vh,100dvh)/2)] left-1/2 z-50 flex max-h-[calc(var(--art-vh,100dvh)-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-xl p-6 transition-[transform,opacity] duration-(--motion-base)",
           "data-ending-style:scale-[0.97] data-ending-style:opacity-0 data-starting-style:scale-[0.97] data-starting-style:opacity-0",
           className as string,
         )}

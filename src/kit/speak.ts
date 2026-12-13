@@ -11,6 +11,7 @@
 // aria-hidden content is never read.
 
 import type { FrameMessage, SpeakUnit } from "../shared/protocol.ts";
+import { pageUserAt, revealInPage, scrollPage, view } from "./viewport.ts";
 // The wisp is loaded the first time someone listens, so pages nobody listens to don't carry it.
 type Wisp = typeof import("./wisp.ts");
 type WispMood = import("./wisp.ts").WispMood;
@@ -290,8 +291,9 @@ export function collectSpeech(root: Element): { units: SpeakUnit[]; start: numbe
   // Numbered after the walk, so reading styles and writing attributes don't interleave.
   units.forEach((u, i) => u.mark && u.el.setAttribute("data-speak-i", String(i)));
   let start = 0;
-  if (scrollY > 0) {
-    const i = units.findIndex((u) => u.el.getBoundingClientRect().bottom > 8);
+  const seen = view().top;
+  if (scrollY > 0 || seen > 0) {
+    const i = units.findIndex((u) => u.el.getBoundingClientRect().bottom > seen + 8);
     if (i > 0) start = i;
   }
   // Listen started from a block (the keys' s): read from the unit that is, holds or sits in it.
@@ -363,12 +365,13 @@ let intentAt = 0;
 const intent = () => {
   intentAt = Date.now();
   // A scroll of Listen's own still on its way stops where it is, so the reader's takes over cleanly.
-  if (Date.now() < ownScrollUntil) scrollTo({ left: scrollX, top: scrollY, behavior: "instant" });
+  if (Date.now() < ownScrollUntil) scrollPage(0);
   ownScrollUntil = 0;
 };
 const userKey = (e: KeyboardEvent) => SCROLL_KEYS.has(e.key) && !(e.target as Element | null)?.closest?.(CONTROLS) && intent();
 const userPress = (e: PointerEvent) => (e.target === document.documentElement || e.target === document.scrollingElement) && intent();
-const onScroll = () => Date.now() - intentAt < 400 && Date.now() > ownScrollUntil && userScroll();
+// On a site page the page around the frame scrolls, and the shell says when the reader moved it there.
+const onScroll = () => Date.now() - Math.max(intentAt, pageUserAt()) < 400 && Date.now() > ownScrollUntil && userScroll();
 
 /**
  * What glows for a block: the block itself, or, when it is a plain wrapper around one shaped box (a Summary,
@@ -392,17 +395,18 @@ function keepInView() {
   // Not while a scroll of Listen's own is still on its way.
   if (!following || !current || Date.now() < ownScrollUntil) return;
   const r = current.getBoundingClientRect();
-  if (r.top < 0 || r.bottom > innerHeight) {
-    if (r.height > innerHeight * 0.6 && wordAt) {
+  const v = view();
+  if (r.top < v.top || r.bottom > v.bottom) {
+    if (r.height > v.height * 0.6 && wordAt) {
       if (!wordAt.startContainer.isConnected) return;
       const w = wordAt.getBoundingClientRect();
-      if (!w.height || (w.top >= 0 && w.bottom <= innerHeight - 24)) return;
+      if (!w.height || (w.top >= v.top && w.bottom <= v.bottom - 24)) return;
       scrolling();
-      scrollBy({ top: w.top - innerHeight * 0.35, behavior: scrollBehavior() });
+      scrollPage(w.top - v.top - v.height * 0.35, scrollBehavior());
       return;
     }
     scrolling();
-    current.scrollIntoView({ block: r.height > innerHeight * 0.6 ? "start" : "center", behavior: scrollBehavior() });
+    revealInPage(current, r.height > v.height * 0.6 ? "start" : "center", scrollBehavior());
   }
 }
 

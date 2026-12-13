@@ -1248,8 +1248,8 @@ body.site-flow > .site-footer { flex: none; width: 100%; }
   max-width: 46rem; margin: 0 auto; padding: .5rem 1.25rem calc(.75rem + env(safe-area-inset-bottom)); font-size: 13px;
 }
 /* Ruled at the width of the rows above it, not across the footer's padding. */
-body.site-flow > .site-footer { position: relative; }
-body.site-flow > .site-footer::before { content: ""; position: absolute; top: 0; left: 1.25rem; right: 1.25rem; border-top: 1px solid var(--border); }
+:is(body.site-flow > .site-footer, .site-shell.paged .site-footer) { position: relative; }
+:is(body.site-flow > .site-footer, .site-shell.paged .site-footer)::before { content: ""; position: absolute; top: 0; left: 1.25rem; right: 1.25rem; border-top: 1px solid var(--border); }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 0 1.1rem; min-width: 0; }
 /* Tall enough to tap; the text itself stays small. */
 .site-footer a { display: inline-flex; align-items: center; gap: .45rem; min-height: 2rem; color: var(--muted-fg); transition: color var(--motion-fast); }
@@ -1259,7 +1259,7 @@ body.site-flow > .site-footer::before { content: ""; position: absolute; top: 0;
 @media (max-width: 560px) {
   .site-home { padding-top: 2.5rem; }
   .site-footer { padding-left: 1rem; padding-right: 1rem; }
-  body.site-flow > .site-footer::before { left: 1rem; right: 1rem; }
+  :is(body.site-flow > .site-footer, .site-shell.paged .site-footer)::before { left: 1rem; right: 1rem; }
 }
 /* On the narrowest phones the credit says just the product's name, so links and credit share one line. */
 @media (max-width: 359px) {
@@ -1273,23 +1273,32 @@ body.site-flow > .site-footer::before { content: ""; position: absolute; top: 0;
 .site-shell .workspace { display: block; flex: 1 0 auto; }
 .site-shell .frame-host { display: none; }
 .site-shell .site-footer { flex: none; width: 100%; }
-/* With scripts the frame takes the article's place, in the same one-screen layout as an artifact's own page.
-   Where the browser can say scripts run, that is settled before the first paint, so the article never
-   flashes; site.ts sets .live for browsers that can't, and .no-frame when the frame doesn't start. */
+/* With scripts the frame takes the article's place. Where the browser can say scripts run, that is settled
+   before the first paint, so the article never flashes; site.ts sets .live for browsers that can't, and
+   .no-frame when the frame doesn't start. Until the frame says how tall it is (and for an app, which never
+   does) it is one screen, as on an artifact's own page, with the footer as a bar under it. */
 @media (scripting: enabled) {
-  .site-shell:not(.no-frame) { height: 100%; min-height: 0; }
-  .site-shell:not(.no-frame) .site-main { flex: 1 1 0; }
-  .site-shell:not(.no-frame) .workspace { display: flex; flex: 1 1 0; }
   .site-shell:not(.no-frame) .frame-host { display: block; }
   .site-shell:not(.no-frame) .site-static { display: none; }
-  .site-shell:not(.no-frame) .site-footer { max-width: none; margin: 0; padding: .15rem 1rem calc(.15rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+  .site-shell:not(.no-frame):not(.paged) { height: 100%; min-height: 0; }
+  .site-shell:not(.no-frame):not(.paged) .site-main { flex: 1 1 0; }
+  .site-shell:not(.no-frame):not(.paged) .workspace { display: flex; flex: 1 1 0; }
+  .site-shell:not(.no-frame):not(.paged) .site-footer { max-width: none; margin: 0; padding: .15rem 1rem calc(.15rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
 }
-.site-shell.live { height: 100%; min-height: 0; }
-.site-shell.live .site-main { flex: 1 1 0; }
-.site-shell.live .workspace { display: flex; flex: 1 1 0; }
 .site-shell.live .frame-host { display: block; }
 .site-shell.live .site-static { display: none; }
-.site-shell.live .site-footer { max-width: none; margin: 0; padding: .15rem 1rem calc(.15rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+.site-shell.live:not(.paged) { height: 100%; min-height: 0; }
+.site-shell.live:not(.paged) .site-main { flex: 1 1 0; }
+.site-shell.live:not(.paged) .workspace { display: flex; flex: 1 1 0; }
+.site-shell.live:not(.paged) .site-footer { max-width: none; margin: 0; padding: .15rem 1rem calc(.15rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--bg); }
+/* A document, once the frame has said how tall it is: the frame is that tall and this page scrolls (site.ts,
+   src/kit/viewport.ts). The bar stays at the top, Listen's tray at the bottom of the screen, and the footer
+   comes after the article, at the bottom of the screen when the article is shorter. */
+body:has(> .site-shell.paged) { display: flex; flex-direction: column; height: auto; min-height: 100%; }
+.site-shell.paged { flex: 1 0 auto; height: auto; }
+.site-shell.paged .site-bar { position: sticky; top: 0; z-index: 30; }
+.site-shell.paged .workspace { display: block; flex: none; }
+.site-shell.paged .listen { position: sticky; bottom: 0; z-index: 20; }
 
 /* The stored article: plain reading type, and nothing wider than the page. */
 .site-static { width: 100%; padding-top: 2.5rem; font-size: 16px; line-height: 1.65; overflow-wrap: break-word; }

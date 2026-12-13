@@ -106,6 +106,90 @@ function start(boot: SiteBoot) {
     iframe.contentWindow?.postMessage(msg, "*");
   }
 
+  // A published document makes the frame as tall as itself (page:height) and this page scrolls instead of the
+  // frame, so a phone's browser bars shrink, the status bar goes to the top, and going back lands where you
+  // were. The frame is told which band of it is on screen (under the sticky bar, above Listen's tray) and asks
+  // this page to scroll (src/kit/viewport.ts). An app sends no height and keeps its one-screen frame.
+  let paged = false;
+  let userAt = 0;
+  const markUser = () => (userAt = Date.now());
+  for (const type of ["wheel", "touchmove", "pointerdown"] as const) addEventListener(type, markUser, { passive: true });
+  addEventListener("keydown", (e) => ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key) && markUser());
+  const bar = document.querySelector<HTMLElement>(".site-bar");
+  function visibleBand() {
+    const r = iframe.getBoundingClientRect();
+    const top = Math.max(0, (bar?.getBoundingClientRect().bottom ?? 0) - r.top);
+    const tray = document.querySelector<HTMLElement>(".listen:not([hidden])")?.getBoundingClientRect();
+    const floor = tray && tray.top < innerHeight ? tray.top : innerHeight;
+    return { top, height: Math.max(1, Math.min(r.height, floor - r.top) - top) };
+  }
+  let bandQueued = 0;
+  function sendBand() {
+    if (!paged || bandQueued) return;
+    bandQueued = requestAnimationFrame(() => {
+      bandQueued = 0;
+      post({ t: "viewport", ...visibleBand(), ...(Date.now() - userAt < 400 ? { user: true } : {}) });
+    });
+  }
+  addEventListener("scroll", sendBand, { passive: true });
+  addEventListener("resize", sendBand);
+  // Listen's tray coming and going changes what's visible.
+  new MutationObserver(sendBand).observe(document.getElementById("site-main")!, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+
+  /** The frame's height, in px. Content sized to the frame's own height would grow it without end: a height that keeps growing by the same step after each resize is that, and stops growing. */
+  const MAX_FRAME = 500_000;
+  let lastStep = 0;
+  let sameSteps = 0;
+  let reported = 0;
+  function sizeFrame(px: number) {
+    reported = px;
+    const now = iframe.getBoundingClientRect().height;
+    const step = Math.round(px - now);
+    sameSteps = step > 0 && step === lastStep ? sameSteps + 1 : 0;
+    lastStep = step;
+    if (sameSteps >= 3) return;
+    // Until the place kept in history is restored, the page stays as long as it was then: pictures still
+    // loading would otherwise make it too short to scroll back to.
+    const h = restored ? px : Math.max(px, savedH);
+    iframe.style.height = `${Math.min(MAX_FRAME, Math.max(0, Math.ceil(h)))}px`;
+    if (!paged) {
+      paged = true;
+      shell.classList.add("paged");
+    }
+    if (!restored) {
+      restored = true;
+      if (Date.now() - userAt > 1000) scrollTo({ top: restoreY, behavior: "instant" });
+      setTimeout(() => sizeFrame(reported), 3000);
+    }
+    sendBand();
+  }
+
+  function scrollPageFor(msg: { by?: unknown; to?: unknown; smooth?: unknown }) {
+    const behavior: ScrollBehavior = msg.smooth === true ? "smooth" : "instant";
+    if (typeof msg.to === "number" && Number.isFinite(msg.to)) {
+      const under = bar?.getBoundingClientRect().bottom ?? 0;
+      scrollTo({ top: scrollY + iframe.getBoundingClientRect().top + msg.to - under, behavior });
+    } else if (typeof msg.by === "number" && Number.isFinite(msg.by)) scrollBy({ top: msg.by, behavior });
+  }
+
+  // Going back lands where the reader was. The browser can't do it itself: when it tries, the frame hasn't
+  // said how tall it is yet and the page is one screen long. So the place (and the frame's height, so the page
+  // is long enough at once) is kept in this history entry when the reader leaves.
+  history.scrollRestoration = "manual";
+  const saved = history.state as { siteY?: unknown; siteH?: unknown } | null;
+  const restoreY = typeof saved?.siteY === "number" && saved.siteY > 0 ? saved.siteY : 0;
+  const savedH = restoreY && typeof saved?.siteH === "number" && saved.siteH > 0 ? Math.min(MAX_FRAME, saved.siteH) : 0;
+  if (savedH) iframe.style.height = `${savedH}px`;
+  let restored = !restoreY;
+  addEventListener("pagehide", () => {
+    if (!paged) return;
+    try {
+      history.replaceState({ ...(history.state ?? {}), siteY: scrollY, siteH: iframe.getBoundingClientRect().height }, "");
+    } catch {
+      // Too many history writes or a blocked one: going back starts at the top.
+    }
+  });
+
   /**
    * Scroll the frame to the section the address names. An address copied from the stored article names it with
    * the article's prefix, which the frame's ids don't have.
@@ -208,7 +292,8 @@ function start(boot: SiteBoot) {
         clearTimeout(waiting);
         initSent = true;
         post({ t: "init", viewer: { email: null, role: "view" }, local, shared: boot.shared, presence: [], theme: "dark", sounds: false, keys: keysOn() });
-        showSection();
+        // Coming back to a place kept in history goes there, not to the section the address names.
+        if (!restoreY) showSection();
         listen?.frameChanged();
         break;
       }
@@ -239,6 +324,12 @@ function start(boot: SiteBoot) {
         break;
       case "key":
         frameKey(msg);
+        break;
+      case "page:height":
+        if (typeof msg.px === "number" && Number.isFinite(msg.px)) sizeFrame(msg.px);
+        break;
+      case "page:scroll":
+        if (paged) scrollPageFor(msg);
         break;
     }
   });

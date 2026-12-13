@@ -195,7 +195,7 @@ export function FigureImpl({ src, alt, caption, credit, creditUrl, className }: 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="w-auto max-w-[calc(100vw-2rem)] gap-3 p-3 pt-12 sm:max-w-[min(calc(100vw-4rem),72rem)]">
           <DialogTitle className="sr-only">{alt}</DialogTitle>
-          <img src={url} alt={alt} className="mx-auto block max-h-[calc(100dvh-8rem)] w-auto max-w-full rounded-md object-contain" />
+          <img src={url} alt={alt} className="mx-auto block max-h-[calc(var(--art-vh,100dvh)-8rem)] w-auto max-w-full rounded-md object-contain" />
           {caption && <p className="text-[14px] text-muted-foreground">{caption}</p>}
         </DialogContent>
       </Dialog>

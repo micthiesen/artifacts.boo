@@ -50,6 +50,19 @@
   #root {
     min-height: 100%;
   }
+  /* A site's published document (src/kit/viewport.ts): the frame is as tall as its content and the page around
+     it scrolls, so nothing here stretches to the frame's height (it would grow the frame without end) and the
+     frame never scrolls itself. */
+  html[data-page-scroll] {
+    overflow: hidden;
+  }
+  html[data-page-scroll],
+  html[data-page-scroll] body {
+    height: auto;
+  }
+  html[data-page-scroll] #root {
+    min-height: 0;
+  }
   ::selection {
     background-color: color-mix(in oklab, var(--primary) 34%, transparent);
     color: var(--foreground);

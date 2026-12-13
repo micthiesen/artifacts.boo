@@ -43,6 +43,13 @@ export type FrameMessage =
    */
   | { t: "key"; cmd: Cmd; count?: number; arg?: string; text?: string }
   /**
+   * A site's published page only (src/kit/viewport.ts): the page's content height, so the shell makes the frame
+   * that tall and its own page scrolls instead of the frame. Sent again whenever it changes.
+   */
+  | { t: "page:height"; px: number }
+  /** With page:height: scroll the shell's page, by `by` px or so that the frame's client y `to` is at the top of what's visible. */
+  | { t: "page:scroll"; by?: number; to?: number; smooth?: boolean }
+  /**
    * A reply to the page's conversation (a support case's page only: ShellBoot.conversation). The shell sends it to
    * that one thread as the viewer and answers conversation:result; anywhere else it is ignored.
    */
@@ -115,6 +122,11 @@ export type ShellMessage =
   | { t: "key"; cmd: Cmd; count: number }
   /** Keys turned on or off in the account menu. */
   | { t: "keys"; on: boolean }
+  /**
+   * Answer to page:height: the band of the frame on screen, in the frame's own coordinates, whenever the page
+   * scrolls or resizes. `user`: the reader moved the page by hand outside the frame just now.
+   */
+  | { t: "viewport"; top: number; height: number; user?: boolean }
   /** A support case's page only: its conversation, whenever it changes. */
   | { t: "conversation"; conversation: ConversationView }
   /** What became of a conversation:reply: saved, or refused (offline, too long) with why, so the text can be kept. */

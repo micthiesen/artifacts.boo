@@ -46,7 +46,8 @@
 .art-showcmd {
   position: fixed;
   right: 12px;
-  bottom: 12px;
+  /* Above the bottom of what's on screen, also on a site page whose frame is taller than the screen (viewport.ts). */
+  bottom: calc(var(--art-vb, 0px) + 12px);
   z-index: 90;
   max-width: calc(100vw - 24px);
   padding: 4px 10px;
@@ -76,7 +77,7 @@
 .art-keys-find {
   position: fixed;
   right: 12px;
-  bottom: 12px;
+  bottom: calc(var(--art-vb, 0px) + 12px);
   z-index: 91;
   display: flex;
   align-items: center;
