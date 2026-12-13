@@ -8,5 +8,6 @@ dark-theme treatment itself. The marks are trademarks of their owners.
 | better-auth | better-auth_light.svg |
 | convex | convex.svg |
 | render | render_black.svg, viewBox cropped to the mark (svgl pads it to half the canvas) |
+| replicate | replicate_light.svg (svgl at 69f2cee) |
 | shadcn | shadcn-ui.svg |
 | turso | turso-light.svg |

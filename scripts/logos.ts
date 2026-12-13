@@ -30,6 +30,12 @@ const GUESSES: Record<string, string> = {
   js: "javascript",
   gha: "github-actions",
   "shadcn-ui": "shadcn",
+  mistral: "mistral-ai-icon",
+  gemini: "google-gemini-icon",
+  huggingface: "hugging-face-icon",
+  "together-ai": "togetherai-icon",
+  sveltekit: "svelte-icon",
+  mcp: "model-context-protocol-icon",
 };
 
 // --secondary, oklch(0.255 0.018 262), as linear-light luminance.
