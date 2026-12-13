@@ -48,6 +48,17 @@ export function setViewport(next: Band, user: boolean) {
   dispatchEvent(new Event("scroll"));
 }
 
+/**
+ * Back to the frame scrolling itself, as at load. A page never switches back, so only tests call this: Bun
+ * can share this module between test files, and a band one file leaves set changes another's geometry.
+ */
+export function resetViewport() {
+  band = null;
+  userAt = 0;
+  const s = document.documentElement.style;
+  for (const p of ["--art-vt", "--art-vh", "--art-vb"]) s.removeProperty(p);
+}
+
 /** Scroll the page by `by` px (down is positive). */
 export function scrollPage(by: number, behavior: ScrollBehavior = "instant") {
   if (!band) return scrollBy({ top: by, behavior });

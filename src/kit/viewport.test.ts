@@ -5,7 +5,12 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterAll, beforeEach, expect, test } from "bun:test";
 
 GlobalRegistrator.register();
-afterAll(() => GlobalRegistrator.unregister());
+// Leave the module as the next file expects it: the frame scrolling itself (keys-page.test.ts walks a page
+// taller than the band the last test here sets).
+afterAll(() => {
+  vp.resetViewport();
+  GlobalRegistrator.unregister();
+});
 
 Element.prototype.getBoundingClientRect = function (this: Element) {
   const v = this.getAttribute("data-box")?.split(" ").map(Number);
