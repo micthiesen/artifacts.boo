@@ -538,6 +538,11 @@ test("a stored answer that can't be acted on (a \"no\" with no note) doesn't reo
   expect(await resolveUnanswered(env as never, support as never, Date.now() + 8 * 86_400_000)).toEqual([1]);
   expect(h.directory.supportCase(1)).toMatchObject({ status: "closed", resolution: "fixed", reopened: 0 });
   expect(support.state(c.artifactId)[key]).toBeUndefined();
+  // Closing by hand over a stored "no" clears it too, so the closed page doesn't show it as their answer.
+  await call("support", OP, "support_update", { case: 1, status: "in_progress" });
+  support.setState(c.artifactId, { [key]: { decision: "changes", by: ANA, at: 1 } }, null);
+  await call("support", OP, "support_update", { case: 1, status: "closed", resolution: "fixed" });
+  expect(support.state(c.artifactId)[key]).toBeUndefined();
   // A real "no" that failed to land at the time is still acted on.
   await call("support", OP, "support_update", { case: 1, status: "fix_released" });
   support.setState(c.artifactId, { [key]: { decision: "changes", note: "Still broken.", by: ANA, at: Date.now() + 1000 } }, null);

@@ -404,7 +404,11 @@ export async function updateCase(env: SupportEnv, u: CaseUpdate, hub: HubApi = h
   const stale = changed || !shown || JSON.stringify({ ...shown, at: "" }) !== JSON.stringify({ ...view, at: "" });
   // A fix released again asks again: what they said about the last one no longer stands.
   const asksAgain = before.status !== "fix_released" && status === "fix_released" && page[answer] !== undefined;
-  if (stale || asksAgain) await hub.setState(before.artifactId, { ...(stale ? { "case/view": view as unknown as JsonValue } : {}), ...(asksAgain ? { [answer]: null } : {}) }, null);
+  // A "no" still stored when we close it ourselves was about an earlier state of things (a real one reopens the
+  // request the moment it's given): cleared, or the closed page would go on showing it as their answer.
+  const oldNo = status === "closed" && !theirs && (page[answer] as { decision?: unknown } | undefined)?.decision === "changes";
+  const clear = asksAgain || oldNo;
+  if (stale || clear) await hub.setState(before.artifactId, { ...(stale ? { "case/view": view as unknown as JsonValue } : {}), ...(clear ? { [answer]: null } : {}) }, null);
   // The person hears of a change they didn't make themselves.
   const tell = changed && !theirs ? tellFor(status, resolution) : undefined;
   const message = u.message?.trim().slice(0, DETAILS_MAX);
