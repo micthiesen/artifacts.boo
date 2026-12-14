@@ -21,7 +21,7 @@ someone checked. For a yes/no question or a choice between ideas, a
      `<Shortlist data="shortlist.json" />`. Add prose only for context that
      belongs to no single option (one or two short paragraphs at most).
    - `data/shortlist.json`, shaped as below.
-3. Look at it once with `artifact_check` and `phone: true`.
+3. Look at the phone screenshot `artifact_create` attaches, and further down with `artifact_check` (`phone: true` and a `section`).
 
 ## Research rules
 

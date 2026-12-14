@@ -262,6 +262,35 @@ test("artifact_guide serves a topic's recipe on its own and refuses unknown topi
   expect((await call(MIA, "artifact_guide", { topic: "nope" })).error).toBe(true);
 });
 
+test("artifact_guide's default answer is the core; Scenes, live components and reader feedback are topics", async () => {
+  const core = (await call(MIA, "artifact_guide", {})).text;
+  expect(core).toContain("## Files");
+  expect(core).toContain("`Table(");
+  for (const left of ["solid(geometry", "useSharedMap<T>(prefix)", "`Ledger(", "## Example: `app.tsx`", "artifact.answered", "<!--"]) expect(core).not.toContain(left);
+  const scene = (await call(MIA, "artifact_guide", { topic: "scene" })).text;
+  expect(scene).toContain("solid(geometry");
+  expect(scene).toContain("rack.tsx");
+  const live = (await call(MIA, "artifact_guide", { topic: "live" })).text;
+  for (const part of ["`Ledger(", "useSharedMap<T>(prefix)", "## Example: `app.tsx`", "Ask for what you need back"]) expect(live).toContain(part);
+  expect((await call(MIA, "artifact_guide", { topic: "feedback" })).text).toContain("artifact.answered");
+});
+
+test("artifact_create shows the page on a phone too, below the first screen", async () => {
+  const views: unknown[] = [];
+  h.hub.runRenderCheck = (async (_id: string, _o: string, _f: boolean, view?: unknown) => {
+    views.push(view);
+    return { check: { status: "ok", ms: 1, textLength: 4 }, screenshot: view ? "cGhvbmU=" : "ZGVzaw==", version: 1 };
+  }) as never;
+  const res = await handleMcp(
+    new Request("https://acme.artifacts.test/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "artifact_create", arguments: { title: "Phone", files } } }) }),
+    ctx(MIA),
+  );
+  const body = (await res.json()) as { result: { content: { type: string; text?: string; data?: string }[] } };
+  expect(views).toEqual([undefined, { phone: true, screens: 2 }]);
+  expect(body.result.content.filter((c) => c.type === "image").map((c) => c.data)).toEqual(["ZGVzaw==", "cGhvbmU="]);
+  expect(body.result.content[0].text).toContain("the first 2 screens at phone width (390)");
+});
+
 test("artifact_guide topics are only its own keys", async () => {
   expect((await call(MIA, "artifact_guide", { topic: "constructor" })).error).toBe(true);
 });

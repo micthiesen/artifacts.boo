@@ -27,7 +27,7 @@ fewer); the pull request's description is enough.
 2. Write two files, then `artifact_create` (private, as always):
    - `index.mdx`: `# <the change's name, 3 to 6 words>` and `<ChangeGuide data="guide.json" />`. Nothing else. The `outcome` sentence comes right under the title, so the title names the change ("Failed sends lose the check") and the outcome says what a person notices; don't say it twice.
    - `data/guide.json`, shaped as below.
-3. Look at it once with `artifact_check` and `phone: true`.
+3. Look at the phone screenshot `artifact_create` attaches, and further down with `artifact_check` (`phone: true` and a `section`).
 4. Put the link first in the pull request's description.
 
 The write is refused, with a reason per problem, when a changed file is in no

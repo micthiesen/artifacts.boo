@@ -65,8 +65,9 @@ what matters in the open page and fold optional detail with `<details>`.
 
 ## Review and publish
 
-1. Save, fix what the render check reports, and look at it once with
-   `artifact_check` `phone: true`: most readers are on a phone.
+1. Save, fix what the render check reports, and look at the phone screenshot
+   `artifact_create` attaches (`artifact_check` `phone: true` after later edits):
+   most readers are on a phone.
 2. Give the owner the `artifact_link` URL and say in a few lines what the
    piece says and anything you couldn't verify. They read it there and comment
    on the exact words.

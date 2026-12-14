@@ -50,6 +50,7 @@ Diagrams (Mermaid; the only way to draw anything that isn't a `Chart`)
 - Pick the type by the shape of the thing: `sequenceDiagram` for request flows (who calls whom, in order), `gantt` for timed plans and critical paths, `kanban` for open / waiting / done, `stateDiagram-v2` for lifecycles, `sankey` for funnels and splits. Readers are on phones: collapse a big flowchart's detail into groups (`subgraph auth[Auth] … end`, then `auth@{ view: collapsed }`), and never fan 10 or more nodes out of one node.
 - A few changed lines of code: a ```` ```diff ```` fence, or `Diff({code, file?, notes?})` in TSX. Lines start with `+`, `-` or a space, as `git diff` prints them. `notes: [{at, text}]` explains a line the reader would stop at: `at` is `"L3"` or `"L3-L5"` (counting the lines shown from 1, `@@` lines included) or a name such as `"validateInput"`, underlined wherever it appears. Each note gets a number in the gutter and is listed under the lines; up to 6, a sentence each, with `backticks` for code. A note on a missing line or name fails the check.
 
+<!-- topic: scene -->
 Scenes (three.js r187; the only way to draw in 3D, and only for things with a shape in space)
 - `Scene({title, description, build, deps?, steps?, view?: "angle"|"front"|"side"|"top", height?: 320})`: a card with a picture the reader can turn (a mouse drags it; on a phone a tap first, so a finger still scrolls the page), buttons for the four sides, zoom, and the description shown underneath. `title` and `description` are required (a save refuses a Scene without them): the description says what is there and what to notice, for someone who can't see or turn it, and Listen reads it.
 - `build({scene, solid, label, colors, step})` adds plain three.js objects to `scene`. It runs once, and again when a value in `deps` changes or the reader moves to another step (the render check runs it for every step), so it builds from its inputs alone and keeps nothing between runs. y is up; any unit works, because the camera frames whatever you build.
@@ -62,6 +63,7 @@ Scenes (three.js r187; the only way to draw in 3D, and only for things with a sh
 - To walk a reader through an order (how parts go together, a route leg by leg, before and after), pass `steps: [{title?, text, view?}]`, 2 to 8 of them: a bar under the scene shows "Step 2 of 4", Previous / Next and the step's title and text, which Listen reads. `build` is given `step` (from 0) and builds the scene as it is at that step. Give a part a `name` of its own and build it in every step (`board.name = "board"; board.position.y = step >= 1 ? 10 : 40`): when the reader moves on it glides from where it was to where it now is, so a part that hasn't arrived yet waits off to one side rather than being left out. A step's `view` is the side that step and the ones after it are seen from; moving to a step seen from another side turns the camera there. Each step's `text` says what changed.
 - Use one when turning the thing shows what a flat picture can't: whether a desk fits a room, where parts sit in a rack or an enclosure, how a route climbs. Numbers go in a `Chart` (3D bars and pies read worse), flows and structure in Mermaid. One or two scenes a page; each loads three.js (about 190 KB) and holds a 3D canvas.
 - Keep it light: the render check fails a scene over 500,000 triangles or 1,000 draw calls (draw many copies with one `InstancedMesh`), one whose first view shows nothing, one with a position that isn't a number, and one too dark to see. A scene folded away in a closed section is checked too; one in a tab that isn't open isn't on the page until it is opened, so the check can't see it: keep scenes out of tabs. Its screenshot shows four views of every scene, the reader's first (a stepped scene: every step, each judged on its own): check them all. Those views are too small to show labels crowding, so the check also lays out each scene's labels (each step's, in a stepped scene) as a reader first sees them, on a phone (390 px) and at 1024 px, and warns (the save still passes) when two labels overlap, two point to places under 12 px apart, a label covers half or more of the part it names, or a label has no room. The warning names the step and the labels. To see a step full size, call `artifact_check` with `step` (from 1), and `scene` (its number on the page from 1, or its title; the first scene if left out).
+<!-- /topic -->
 
 Primitives
 - `Button({variant?: default|secondary|outline|ghost|destructive|link, size?: sm|default|lg|icon|icon-sm})`
@@ -86,6 +88,13 @@ Sources and freshness
 - `AsOf({checked: "2026-10-25", next?: "2026-11-25", scope?: "prices"})`: an inline stamp, "Checked 3 days ago · prices"; past `next` it says "Due for a recheck". Use it instead of "Checked on <date>" in prose.
 - `Claim({status: "verified"|"reported"|"inferred"|"unknown", note?})`, optionally wrapping text: how sure a statement is, with an icon and a word.
 
+Hubs and records
+- `Collection({title?, empty?, sort?: "updated"|"title", unlisted?})`: a hub page's contents, kept current by itself: every open artifact that links to this page (and that the reader can open), newest change first, with its description and when it changed. Pages join by linking to the hub and drop out when archived. On a hub sorted by hand into sections, `unlisted` shows only the linking pages the hub doesn't link to yet (and nothing once all are placed), so new pages never go missing. The page's "Linked from" footer gives way to it.
+- `SourceRecords({data, title?: "Source records"})`: records kept with a page for reference (what it was imported from, raw evidence), closed until opened so they cost the reader nothing. Each shows its `title`/`name` (linked by `url`) and its other fields; nested objects show as JSON. Use it instead of rendering raw JSON on the page.
+
+Live and shared components (`Poll`, `Checklist`, `Comments`, `Notes`, `Approval`, `Form`, `Ledger`, `Decision`, `Commentable`) record what people do on the page and show it to everyone. Their props and rules are in `artifact_guide` topic `"live"`: read it before using one.
+
+<!-- topic: live -->
 Live and shared (they work without extra code; view-only and anonymous viewers see results read-only)
 - `Poll({id, options, multiple?, question?})`: shows counts and who voted.
 - `Checklist({id, items: string[], allowAdd?})`: shows who checked each item.
@@ -96,22 +105,27 @@ Live and shared (they work without extra code; view-only and anonymous viewers s
 - `Form({id, fields, title?, description?, submitLabel?, showResponses?: true})`: collects one response per person, which they can edit. `fields` is `{name, label?, type?: "text"|"textarea"|"number"|"email"|"date"|"select"|"checkbox", options?, required?, placeholder?, hint?}[]`. Field values are text, numbers or true/false. Responses are at `form/<id>/<email>` as `{values, by, at, version}`, and everyone who can open the artifact can read them (`showResponses={false}` only hides the table).
 - `Ledger({id, fields, data?, sort?, total?, title?, description?, addLabel?})`: a log people add rows to on the page (payments, check-ins, tastings, stock), for anything that would otherwise end in a Notes box. `fields` are Form fields plus an optional Table `format` (`"currency:CAD"`). Anyone with edit access adds rows; only whoever added a row (or the owner) edits or deletes it. Entries are at `ledger/<id>/<row>` as `{values, by, at, editedBy?, editedAt?}`; read them with artifact_state (agents can't add or change entries, only delete one after folding it into the data file). `data="past.json"` shows rows you keep in a data file alongside, read-only, and `total="amount"` sums a field across both. To fold entries into the data file, write them there and delete the keys.
 - `Decision({id, question, options: string[] | {value, label, detail?}[], recommended?, deciders?: string[], description?})`: a question answered on the page that remembers one shared answer, with who chose it and when; changing it asks first. `recommended` marks one option "Recommended"; with `deciders` (literal emails) only they can decide. The answer is at `decide/<id>` as `{choice, note?, by, at, version}`; agents read it but can't set it.
-- `Collection({title?, empty?, sort?: "updated"|"title", unlisted?})`: a hub page's contents, kept current by itself: every open artifact that links to this page (and that the reader can open), newest change first, with its description and when it changed. Pages join by linking to the hub and drop out when archived. On a hub sorted by hand into sections, `unlisted` shows only the linking pages the hub doesn't link to yet (and nothing once all are placed), so new pages never go missing. The page's "Linked from" footer gives way to it.
-- `SourceRecords({data, title?: "Source records"})`: records kept with a page for reference (what it was imported from, raw evidence), closed until opened so they cost the reader nothing. Each shows its `title`/`name` (linked by `url`) and its other fields; nested objects show as JSON. Use it instead of rendering raw JSON on the page.
 - Ids: every stateful component's `id` (`Poll`, `Checklist`, `Comments`, `Notes`, `Approval`, `Form`, `Ledger`, `Decision`) names its keys in shared state, so give each one on a page its own id, 1-64 letters, digits, `-`, `_` or `.`, and keep it once people have answered (a new id starts empty). `Approval`, `Form`, `Ledger` and `Decision` reject any other id; a `/` breaks the others. Only people make decisions and responses, in the page; agents read them with artifact_state.
 - Use `Decision` when someone must choose and the answer should stand (the owner, or named `deciders`), `Poll` to gauge opinion across many people where no single answer is final, `Approval` for a go/no-go on the page as it stands (approvals lapse when it changes), and `Form` when you need specific facts back from each person. Share with `edit` access the people who should take part; `view` is read-only.
+<!-- /topic -->
 
 ## Hooks (`@a/hooks`)
 
-- `useShared(key, default)` returns `[value, set]`. Shared live with everyone. `set(v | prev => v)` updates instantly. `null` deletes. The last write per key wins.
-- `useSharedMap<T>(prefix)` returns `{entries: [key, T][], get, set, delete}` over keys `prefix/<key>`. Use it for lists.
+- `useData<T>(path)` returns the parsed `data/*.json` contents and throws if the file is missing.
 - `useLocal(key, default)` returns `[value, set]`. Private to this viewer and persists across visits. `localStorage` works too.
 - `useViewer()` returns `{email: string|null, role: "owner"|"edit"|"view", canWrite}`.
-- `usePresence()` returns the emails viewing now. `useTheme()` returns `"dark"` (the kit is dark only).
+- `useTheme()` returns `"dark"` (the kit is dark only).
+
+<!-- topic: live -->
+Shared-state hooks:
+
+- `useShared(key, default)` returns `[value, set]`. Shared live with everyone. `set(v | prev => v)` updates instantly. `null` deletes. The last write per key wins.
+- `useSharedMap<T>(prefix)` returns `{entries: [key, T][], get, set, delete}` over keys `prefix/<key>`. Use it for lists.
+- `usePresence()` returns the emails viewing now.
 - `useCommentTarget(id, label?)` returns `{props, count, canComment, comment}` for one item of a list you render: spread `props` on the item's element to make it a comment target (as `Commentable` does), `count` is its open threads, and `comment()` opens its thread or starts one, for a button of your own (phones have no hover, so give each item one). Agents start a thread on it with `artifact_comment` `target: "<id>"` and see `target "<id>"` in `artifact_threads`.
-- `useData<T>(path)` returns the parsed `data/*.json` contents and throws if the file is missing.
 
 Shared-state rules: store one key per list item (`todo/<id>`), never a whole array under one key, or concurrent edits get lost. Values are JSON, at most 64 KB each. Writes from `view` or anonymous viewers are ignored, so check `canWrite` to disable controls. Forms cannot navigate: handle Enter and clicks yourself, or call `e.preventDefault()` in `onSubmit`.
+<!-- /topic -->
 
 ## Example: `index.mdx` with `data/tools.json`
 
@@ -147,6 +161,7 @@ flowchart LR
 <Comments />
 ````
 
+<!-- topic: live -->
 ## Example: `app.tsx`
 
 ```tsx
@@ -184,8 +199,9 @@ export default function App() {
   );
 }
 ```
+<!-- /topic -->
 
-
+<!-- topic: scene -->
 ## Example: a scene, `rack.tsx` (used from `index.mdx` as `import Rack from "./rack"` and `<Rack />`)
 
 ```tsx
@@ -216,3 +232,4 @@ export default function Rack() {
   );
 }
 ```
+<!-- /topic -->

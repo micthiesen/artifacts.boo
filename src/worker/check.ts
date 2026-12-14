@@ -33,12 +33,18 @@ export const PHONE_VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 1, i
 /**
  * How to look at the page: the stored check is the default (desktop, first screen); the rest are on demand.
  * `scene` (its number on the page from 1, or its title) and `step` (from 1) show one <Scene> as a reader sees
- * it, full size, instead of the check's sheet of small views.
+ * it, full size, instead of the check's sheet of small views. `screens` is the first few screens in one picture.
  */
-export type CheckView = { phone?: boolean; fullPage?: boolean; section?: string; scene?: string; step?: number };
-export const isDefaultView = (v?: CheckView) => !v || (!v.phone && !v.fullPage && !v.section && !v.scene && !v.step);
+export type CheckView = { phone?: boolean; fullPage?: boolean; section?: string; scene?: string; step?: number; screens?: number };
+export const isDefaultView = (v?: CheckView) => !v || (!v.phone && !v.fullPage && !v.section && !v.scene && !v.step && !v.screens);
+/**
+ * What artifact_create shows besides the stored desktop check: most readers are on phones, and the first screen
+ * alone hides everything under the title. Two screens, because a taller picture is scaled down past reading.
+ */
+export const CREATE_PHONE_VIEW: CheckView = { phone: true, screens: 2 };
 export function describeView(v?: CheckView): string {
   const size = v?.phone ? "390×844 (phone)" : "1024×768";
+  if (v?.screens) return `the first ${v.screens} screens at ${v.phone ? "phone width (390)" : "1024 wide"}`;
   if (v?.scene || v?.step) return `scene ${/^\d+$/.test(v.scene ?? "1") ? (v.scene ?? "1") : `"${v.scene}"`}${v.step ? `, step ${v.step}` : ""}, as a reader first sees it, ${size}`;
   return v?.fullPage ? `the whole page at ${v.phone ? "phone width (390)" : "1024 wide"}` : v?.section ? `the screen at #${v.section}, ${size}` : `the first screen (${size})`;
 }
@@ -62,20 +68,23 @@ export async function renderCheck(
     (view?.step ? `&step=${view.step}` : "");
   const url = `${origin}/frame/${id}?v=${version}&check=1&t=${encodeURIComponent(token)}${section}`;
   const started = Date.now();
+  const viewport = view?.phone ? PHONE_VIEWPORT : SCREENSHOT_VIEWPORT;
+  // A clip past the end of a short page shows the page's background there.
+  const clip = view?.screens ? { captureBeyondViewport: true, clip: { x: 0, y: 0, width: viewport.width, height: viewport.height * view.screens } } : {};
   let res: Response;
   try {
     res = await env.BROWSER.quickAction("snapshot", {
       url,
       formats: ["content", "screenshot"],
       // Whole pages can be very tall: lower quality keeps the image a sensible size (Chrome caps the height).
-      screenshotOptions: { type: "jpeg", quality: view?.fullPage ? 45 : 60, ...(view?.fullPage ? { fullPage: true } : {}) },
+      screenshotOptions: { type: "jpeg", quality: view?.fullPage ? 45 : 60, ...(view?.fullPage ? { fullPage: true } : clip) },
       waitForSelector: { selector: "#art-check", timeout: 15000 },
       // Browser Run doesn't reliably honour waitForSelector, and the result
       // element appears ~600 ms after first render, so also wait for the network
       // to settle and then a fixed delay.
       gotoOptions: { waitUntil: "networkidle0", timeout: 20000 },
       waitForTimeout: 1500,
-      viewport: view?.phone ? PHONE_VIEWPORT : SCREENSHOT_VIEWPORT,
+      viewport,
       cacheTTL: 0,
     });
   } catch (err) {

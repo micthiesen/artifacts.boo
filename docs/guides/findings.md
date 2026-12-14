@@ -24,7 +24,7 @@ change (topic "change").
      Add a Checklist or Comments under it if the reader should act on it.
    - `data/findings.json`, shaped as below.
    - The inventory's rows, if any, as their own data file (`data/jobs.json`).
-3. Look at it once with `artifact_check` and `phone: true`.
+3. Look at the phone screenshot `artifact_create` attaches, and further down with `artifact_check` (`phone: true` and a `section`).
 
 ## `data/findings.json`
 
