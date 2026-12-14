@@ -86,27 +86,39 @@ function supersededIds(v: unknown): string[] {
 export type SupportCase = {
   n: number;
   artifactId: string;
-  notesId: string | null;
   reporter: string;
   viaAgent: boolean;
   workspace: string | null;
   kind: string;
   title: string;
+  /** open, in_progress, needs_info, fix_released or closed. */
   status: string;
+  /** Why it closed: fixed, answered, declined or duplicate. Null while it's open. */
+  resolution: string | null;
   errorGroup: string | null;
   duplicateOf: number | null;
   fix: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
-  resolvedAt: string | null;
+  closedAt: string | null;
   reopened: number;
-  /** The approved plan for working it (text or Markdown), shown on the request's page. */
+  /** The plan for working it (text or Markdown). Internal: operators only. */
   plan: string | null;
-  /** What happened to it, oldest first: status changes, the plan, the person's answers, anything the assistant notes. */
+  /** What happened to it, oldest first: status changes, the plan, the person's answers. Internal: operators only. */
   events: CaseEvent[];
+  /** Internal notes, oldest first. Operators only: they are never written to the request's page. */
+  notes: CaseNote[];
   /** When the status last changed. */
   statusAt: string;
+  /** When the person who sent it last wrote (their request, a reply, an answer about a fix). */
+  customerAt: string | null;
+  /** When we last acted on it (a reply, a status change, a note). */
+  handledAt: string | null;
+  /** Who it waits on: "us" (open work, or they wrote since we last acted), "customer" (a question or a released fix), or "closed". */
+  waiting: "us" | "customer" | "closed";
 };
+/** An internal note on a case. `by` is "agent" (the operator's assistant) or an operator's address. */
+export type CaseNote = { at: string; by: string; text: string };
 /** One line of a case's log. `actor` is an email, "agent" (the operator's assistant) or "system". */
 export type CaseEvent = { at: string; actor: string; event: string; status?: string };
 export type ErrorGroup = { fp: string; kind: string; place: string; message: string; count: number; firstAt: string; lastAt: string; versions: string[]; browsers: string[]; cases: number[] };
@@ -154,26 +166,33 @@ export function feedbackKey(summary: string): string {
 export type InboxItem = { id: number; at: string; kind: string; title: string; body: string | null; url: string | null; read: boolean };
 
 function toCase(r: Record<string, SqlStorageValue>): SupportCase {
+  const status = r.status as string;
+  const customerAt = (r.customer_at as string | null) ?? null;
+  const handledAt = (r.handled_at as string | null) ?? null;
   return {
     n: r.n as number,
     artifactId: r.artifact_id as string,
-    notesId: (r.notes_id as string | null) ?? null,
     reporter: r.reporter as string,
     viaAgent: Boolean(r.via_agent),
     workspace: (r.workspace as string | null) ?? null,
     kind: r.kind as string,
     title: r.title as string,
-    status: r.status as string,
+    status,
+    resolution: (r.resolution as string | null) ?? null,
     errorGroup: (r.error_group as string | null) ?? null,
     duplicateOf: (r.duplicate_of as number | null) ?? null,
     fix: r.fix ? (JSON.parse(r.fix as string) as Record<string, unknown>) : null,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
-    resolvedAt: (r.resolved_at as string | null) ?? null,
+    closedAt: (r.resolved_at as string | null) ?? null,
     reopened: r.reopened as number,
     plan: (r.plan as string | null) ?? null,
     events: r.events ? (JSON.parse(r.events as string) as CaseEvent[]) : [],
+    notes: r.notes ? (JSON.parse(r.notes as string) as CaseNote[]) : [],
     statusAt: (r.status_at as string | null) ?? (r.updated_at as string),
+    customerAt,
+    handledAt,
+    waiting: status === "open" || status === "in_progress" || (customerAt !== null && customerAt > (handledAt ?? "")) ? "us" : status === "closed" ? "closed" : "customer",
   };
 }
 
@@ -216,6 +235,7 @@ const CASES_PER_PERSON_DAY = 5;
 const CASES_PER_DAY = 200;
 /** Lines kept in a case's log; the oldest make way. */
 const CASE_EVENTS_KEEP = 100;
+const CASE_NOTES_KEEP = 200;
 /** Inbox items kept per person. */
 const INBOX_KEEP = 200;
 /** ...and none older than this. */
@@ -421,6 +441,25 @@ const MIGRATIONS: Migration[] = [
     `),
   // A workspace's site: the hostnames it is served on (a JSON array, the first canonical). Null: no site.
   (sql) => sql.exec(`ALTER TABLE workspaces ADD COLUMN site_hosts TEXT`),
+  // Support requests keep their internal notes in the record (the second "internal notes" artifact is gone), have
+  // five statuses with a reason on closed, and know when each side last acted, so a list can say who it waits on.
+  // The old log quoted what people wrote, so it starts again empty. notes_id stays as an unused column and
+  // resolved_at holds when a case closed: a backup from before this has both, and a restore refuses unknown columns.
+  (sql) =>
+    sql.exec(`
+      ALTER TABLE support_cases ADD COLUMN resolution TEXT;
+      ALTER TABLE support_cases ADD COLUMN notes TEXT;
+      ALTER TABLE support_cases ADD COLUMN customer_at TEXT;
+      ALTER TABLE support_cases ADD COLUMN handled_at TEXT;
+      UPDATE support_cases SET customer_at = created_at, handled_at = updated_at, events = NULL, plan = NULL,
+        resolution = CASE status WHEN 'resolved' THEN 'fixed' WHEN 'wont_fix' THEN 'declined' WHEN 'duplicate' THEN 'duplicate' END;
+      UPDATE support_cases SET status = CASE
+        WHEN status = 'new' THEN 'open'
+        WHEN status = 'needs_info' THEN 'needs_info'
+        WHEN status = 'fix_deployed' THEN 'fix_released'
+        WHEN status IN ('resolved', 'wont_fix', 'duplicate') THEN 'closed'
+        ELSE 'in_progress' END;
+    `),
 ];
 
 export class Directory extends DurableObject {
@@ -753,20 +792,20 @@ export class Directory extends DurableObject {
     return mine < CASES_PER_PERSON_DAY && all < CASES_PER_DAY;
   }
 
-  addCase(c: { artifactId: string; notesId: string | null; reporter: string; viaAgent: boolean; workspace: string | null; kind: string; title: string; errorGroup: string | null }): number {
+  addCase(c: { artifactId: string; reporter: string; viaAgent: boolean; workspace: string | null; kind: string; title: string; errorGroup: string | null }): number {
     const now = new Date().toISOString();
     const n = this.sql
       .exec(
-        `INSERT INTO support_cases (artifact_id, notes_id, reporter, via_agent, workspace, kind, title, status, error_group, created_at, updated_at, status_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?) RETURNING n`,
+        `INSERT INTO support_cases (artifact_id, reporter, via_agent, workspace, kind, title, status, error_group, created_at, updated_at, status_at, customer_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?) RETURNING n`,
         c.artifactId,
-        c.notesId,
         c.reporter,
         c.viaAgent ? 1 : 0,
         c.workspace,
         c.kind,
         c.title,
         c.errorGroup,
+        now,
         now,
         now,
         now,
@@ -777,33 +816,46 @@ export class Directory extends DurableObject {
   }
 
   /**
-   * Change a case's status, links or plan, and add to its log; returns it as it is now. Moving back from resolved
-   * counts as reopened. Log lines are added here, in one step, so two changes at once both keep theirs.
+   * Change a case's status, links or plan, add to its log and notes, and say who acted; returns it as it is now.
+   * Moving back from closed counts as reopened. Log lines and notes are added here, in one step, so two changes at
+   * once both keep theirs.
    */
   updateCase(
     n: number,
-    patch: { status?: string; duplicateOf?: number | null; fix?: Record<string, unknown> | null; errorGroup?: string | null; title?: string; notesId?: string; plan?: string | null; addEvents?: CaseEvent[] },
+    patch: {
+      status?: string;
+      resolution?: string | null;
+      duplicateOf?: number | null;
+      fix?: Record<string, unknown> | null;
+      errorGroup?: string | null;
+      plan?: string | null;
+      addEvents?: CaseEvent[];
+      addNotes?: CaseNote[];
+      /** Who acted: the person who sent it (they wrote), or us (it's been attended to). */
+      by?: "customer" | "us";
+    },
   ): SupportCase | null {
     const before = this.supportCase(n);
     if (!before) return null;
     const now = new Date().toISOString();
-    const closed = (s: string) => ["resolved", "wont_fix", "duplicate"].includes(s);
     const status = patch.status ?? before.status;
     this.sql.exec(
-      `UPDATE support_cases SET status = ?, duplicate_of = ?, fix = ?, error_group = ?, title = ?, notes_id = ?, updated_at = ?,
-         resolved_at = ?, reopened = reopened + ?, plan = ?, events = ?, status_at = ? WHERE n = ?`,
+      `UPDATE support_cases SET status = ?, resolution = ?, duplicate_of = ?, fix = ?, error_group = ?, updated_at = ?,
+         resolved_at = ?, reopened = reopened + ?, plan = ?, events = ?, notes = ?, status_at = ?, customer_at = ?, handled_at = ? WHERE n = ?`,
       status,
+      status === "closed" ? (patch.resolution === undefined ? before.resolution : patch.resolution) : null,
       patch.duplicateOf === undefined ? before.duplicateOf : patch.duplicateOf,
       patch.fix === undefined ? (before.fix ? JSON.stringify(before.fix) : null) : patch.fix ? JSON.stringify(patch.fix) : null,
       patch.errorGroup === undefined ? before.errorGroup : patch.errorGroup,
-      patch.title ?? before.title,
-      patch.notesId ?? before.notesId,
       now,
-      closed(status) ? (before.resolvedAt ?? now) : null,
-      closed(before.status) && !closed(status) ? 1 : 0,
+      status === "closed" ? (before.closedAt ?? now) : null,
+      before.status === "closed" && status !== "closed" ? 1 : 0,
       patch.plan === undefined ? before.plan : patch.plan,
       JSON.stringify([...before.events, ...(patch.addEvents ?? [])].slice(-CASE_EVENTS_KEEP)),
+      JSON.stringify([...before.notes, ...(patch.addNotes ?? [])].slice(-CASE_NOTES_KEEP)),
       status === before.status ? before.statusAt : now,
+      patch.by === "customer" ? now : before.customerAt,
+      patch.by === "us" ? now : before.handledAt,
       n,
     );
     this.markDirty();
@@ -820,16 +872,27 @@ export class Directory extends DurableObject {
     return r ? toCase(r) : null;
   }
 
-  /** Cases, newest first: one person's, or (operator) by status, error group or duplicates of a case. */
-  supportCases(filter: { reporter?: string; status?: string; errorGroup?: string; duplicateOf?: number; limit?: number } = {}): SupportCase[] {
+  /**
+   * Cases: one person's, or (operator) by status, who it waits on, error group, duplicates of a case, or changed
+   * since a time. Newest first, or with `byActivity` the most recently changed first.
+   */
+  supportCases(
+    filter: { reporter?: string; status?: string; waiting?: SupportCase["waiting"]; errorGroup?: string; duplicateOf?: number; since?: string; byActivity?: boolean; limit?: number } = {},
+  ): SupportCase[] {
     const where: string[] = [];
     const args: SqlStorageValue[] = [];
     if (filter.reporter) (where.push("reporter = ?"), args.push(filter.reporter));
     if (filter.status) (where.push("status = ?"), args.push(filter.status));
     if (filter.errorGroup) (where.push("error_group = ?"), args.push(filter.errorGroup));
     if (filter.duplicateOf !== undefined) (where.push("duplicate_of = ?"), args.push(filter.duplicateOf));
+    if (filter.since) (where.push("updated_at > ?"), args.push(filter.since));
+    // The same rule as toCase's `waiting`, in SQL so the limit counts matching rows.
+    const us = "(status IN ('open', 'in_progress') OR (customer_at IS NOT NULL AND customer_at > COALESCE(handled_at, '')))";
+    if (filter.waiting === "us") where.push(us);
+    else if (filter.waiting === "customer") where.push(`NOT ${us} AND status <> 'closed'`);
+    else if (filter.waiting === "closed") where.push(`NOT ${us} AND status = 'closed'`);
     return this.sql
-      .exec(`SELECT * FROM support_cases ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY n DESC LIMIT ?`, ...args, Math.min(filter.limit ?? 50, 200))
+      .exec(`SELECT * FROM support_cases ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${filter.byActivity ? "updated_at DESC, " : ""}n DESC LIMIT ?`, ...args, Math.min(filter.limit ?? 50, 200))
       .toArray()
       .map(toCase);
   }
@@ -840,13 +903,15 @@ export class Directory extends DurableObject {
     const rows = this.sql.exec(`SELECT * FROM support_cases WHERE created_at > ?`, since).toArray().map(toCase);
     const byStatus: Record<string, number> = {};
     const byKind: Record<string, number> = {};
+    const byResolution: Record<string, number> = {};
     for (const c of rows) {
       byStatus[c.status] = (byStatus[c.status] ?? 0) + 1;
+      if (c.resolution) byResolution[c.resolution] = (byResolution[c.resolution] ?? 0) + 1;
       byKind[c.kind] = (byKind[c.kind] ?? 0) + 1;
     }
     const hours = rows
-      .filter((c) => c.resolvedAt && c.status === "resolved")
-      .map((c) => (Date.parse(c.resolvedAt!) - Date.parse(c.createdAt)) / 3_600_000)
+      .filter((c) => c.closedAt && c.status === "closed" && c.resolution !== "duplicate")
+      .map((c) => (Date.parse(c.closedAt!) - Date.parse(c.createdAt)) / 3_600_000)
       .sort((a, b) => a - b);
     const mid = Math.floor(hours.length / 2);
     const median = hours.length ? Math.round((hours.length % 2 ? hours[mid] : (hours[mid - 1] + hours[mid]) / 2) * 10) / 10 : null;
@@ -860,8 +925,10 @@ export class Directory extends DurableObject {
       days,
       cases: rows.length,
       byStatus,
+      byResolution,
       byKind,
-      medianHoursToResolve: median,
+      waitingOnUs: this.supportCases({ waiting: "us", limit: 200 }).length,
+      medianHoursToClose: median,
       reopened: rows.filter((c) => c.reopened > 0).map((c) => ({ case: c.n, title: c.title, reopened: c.reopened })),
       mostDuplicated,
       topErrors: this.errorGroups({ limit: 10 }),
@@ -888,9 +955,9 @@ export class Directory extends DurableObject {
     return this.sql.exec(`UPDATE support_drafts SET approved_by = ?, approved_at = ?, sent_at = ? WHERE id = ? AND sent_at IS NULL AND created_at > ?`, by, now, now, id, fresh).rowsWritten > 0;
   }
 
-  /** Point a case at its pages, once they exist. */
-  attachCase(n: number, artifactId: string, notesId: string | null) {
-    this.sql.exec(`UPDATE support_cases SET artifact_id = ?, notes_id = ? WHERE n = ?`, artifactId, notesId, n);
+  /** Point a case at its page, once it exists. */
+  attachCase(n: number, artifactId: string) {
+    this.sql.exec(`UPDATE support_cases SET artifact_id = ? WHERE n = ?`, artifactId, n);
     this.markDirty();
   }
 

@@ -16,7 +16,7 @@ import { DEFAULT_PLAN, PLANS, isPlan, type PlanId } from "./plans.ts";
 import { PRICES, productFor, type BillingEnv } from "./billing.ts";
 import { cleanQuery, listing, queryWords, type InContent } from "./listing.ts";
 import { ops, type OpsEvent } from "./ops.ts";
-import { fixAnswered, resolveUnanswered, SUPPORT_SLUG, type SupportEnv } from "./support.ts";
+import { customerReplied, fixAnswered, resolveUnanswered, SUPPORT_SLUG, type SupportEnv } from "./support.ts";
 import {
   EVENT_ERRORS,
   EventsFailure,
@@ -181,7 +181,7 @@ export type HubApi = AsyncMethods<
     | "setHostAllowed" | "sources" | "setSource" | "removeSource" | "refreshSources" | "shareSummaries" | "exportPage"
     | "importBegin" | "importRows" | "importEnd" | "backup" | "backups" | "restore" | "job" | "lastJobError" | "cancelJob" | "threads" | "addComment" | "endSessions" | "setFreeTeam"
     | "resolveThread" | "deleteComment" | "activity" | "visit" | "readers" | "previewInfo" | "previewImage" | "watches" | "setWatch"
-    | "joinDomains" | "setJoinDomains" | "setJoinDomain" | "autoJoin" | "eventsPoll" | "eventsSubscribe" | "eventsUnsubscribe" | "plan" | "setPlan" | "requestBackup" | "setPin" | "dismissSince" | "watchDefault" | "setWatchDefault" | "visibleCount" | "setFixCheckAt" | "feedbackFacts"
+    | "joinDomains" | "setJoinDomains" | "setJoinDomain" | "autoJoin" | "eventsPoll" | "eventsSubscribe" | "eventsUnsubscribe" | "plan" | "setPlan" | "requestBackup" | "setPin" | "dismissSince" | "watchDefault" | "setWatchDefault" | "visibleCount" | "setFixCheckAt" | "feedbackFacts" | "conversationOf"
     | "uploadAsset" | "siteHosts" | "setSiteHosts" | "siteSettings" | "setSiteSettings" | "siteState" | "siteStates" | "siteOverview" | "proposeSite" | "sitePublish" | "siteUnpublish"
     | "siteIndex" | "siteFeed" | "sitePage" | "siteFrame" | "siteAsset" | "siteImage" | "siteRead" | "siteViews"
   >
@@ -420,6 +420,9 @@ export const MIGRATIONS: Migration[] = [
         day TEXT NOT NULL, artifact_id TEXT NOT NULL, visitor TEXT NOT NULL, at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (day, artifact_id, visitor));
     `),
+  // A support request's page shows one projection of its record (case/view) where it had three keys kept in step
+  // by hand; the support service writes the new one the next time it touches the request.
+  (sql) => sql.exec(`DELETE FROM state WHERE key IN ('case/status', 'case/plan', 'case/log')`),
 ];
 
 /** Links to other artifacts in this workspace, from file contents: /a/<id> (absolute or relative). */
@@ -1343,7 +1346,10 @@ export class Workspace extends DurableObject {
 
   // ---- writes ------------------------------------------------------------
 
-  async create(input: { title: string; description?: string; files: Record<string, string>; owner: string; actor?: Actor }): Promise<WriteResult> {
+  async create(input: { title: string; description?: string; files: Record<string, string>; owner: string; actor?: Actor; service?: boolean }): Promise<WriteResult> {
+    // A support request's page is made by the service: its component reads what only that page is given.
+    const reserved = input.service ? undefined : Object.keys(input.files).find((path) => !path.startsWith("data/") && /<SupportCase\b/.test(input.files[path]));
+    if (reserved) return { ok: false, errors: [{ path: reserved, message: "SupportCase is for artifacts.boo's own support requests, which the service makes; it isn't a kit component for other pages." }] };
     this.withinPlan("artifacts");
     this.withinPlan("bytes");
     this.withinPlan("changesPerDay");
@@ -1566,8 +1572,8 @@ export class Workspace extends DurableObject {
         const owner = prior ? (prior.by ?? existing!.by) : existing?.by;
         // A decision or form response is the person's own act on the page; their agent can read it but not make it.
         if (opts.agent && RESPONSE_KEY.test(key)) throw new HubError(`${key.split("/")[0] === "approve" ? "decisions" : "form responses"} can only be made by people on the page`);
-        // A support case's status is the service's to set (through the support tools), never a person's or an agent's.
-        if (key.startsWith("case/") && by !== null) throw new HubError("a support case's status is set through the support tools");
+        // What a support request's page shows of its record is the service's to set (through the support tools), never a person's or an agent's.
+        if (key.startsWith("case/") && by !== null) throw new HubError("a support request's status is set through the support tools");
         // "No, still a problem" on a support request says what's still wrong, so there's something to work from.
         if (by && key === `approve/fixed/${by}` && raw && typeof raw === "object" && !Array.isArray(raw) && raw.decision === "changes" && this.info().slug === SUPPORT_SLUG) {
           if (typeof raw.note !== "string" || !raw.note.trim()) throw new HubError("say what's still wrong, so we know where to look");
@@ -3235,7 +3241,7 @@ export class Workspace extends DurableObject {
   addComment(
     id: string,
     actor: Actor,
-    input: { thread?: string; anchor?: Anchor | null; text: string; onBehalf?: string },
+    input: { thread?: string; anchor?: Anchor | null; text: string; onBehalf?: string; service?: boolean },
     origin?: string,
     cid?: string,
     role: Role | "agent" = "agent",
@@ -3297,7 +3303,21 @@ export class Workspace extends DurableObject {
     const thread = this.thread(threadId!)!;
     this.broadcast(id, { t: "thread", thread, cid, colours: this.threadColours([thread]) });
     this.notifyComment(id, actor, { thread: threadId!, text, participants, reply, origin, onBehalf: input.onBehalf });
+    // On a support request, what the person who sent it writes makes it wait on us and tells the operators. The
+    // support service's own writes in their name (the request itself, the note with a "no") say so themselves.
+    if (!input.service && this.info().slug === SUPPORT_SLUG) {
+      this.ctx.waitUntil(
+        customerReplied(this.hubEnv as unknown as SupportEnv, this as unknown as HubApi, id, actor, text).catch((err) =>
+          console.error(JSON.stringify({ ops: "support_reply_failed", slug: SUPPORT_SLUG, artifact: id, message: (err as Error).message })),
+        ),
+      );
+    }
     return thread;
+  }
+
+  /** The thread a support request's page shows as its conversation: its oldest whole-page thread (the person's first message started it). */
+  conversationOf(id: string): string | null {
+    return (this.sql.exec(`SELECT id FROM threads WHERE artifact_id = ? AND anchor IS NULL ORDER BY at, id LIMIT 1`, id).toArray()[0]?.id as string | undefined) ?? null;
   }
 
   resolveThread(

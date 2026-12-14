@@ -50,16 +50,40 @@ export type FrameMessage =
   /** With page:height: scroll the shell's page, by `by` px or so that the frame's client y `to` is at the top of what's visible. */
   | { t: "page:scroll"; by?: number; to?: number; smooth?: boolean }
   /**
-   * A reply to the page's conversation (a support case's page only: ShellBoot.conversation). The shell sends it to
-   * that one thread as the viewer and answers conversation:result; anywhere else it is ignored.
+   * A reply to the page's conversation (a support request's page only: ShellBoot.conversation). The shell sends it
+   * to that one thread as the viewer and answers conversation:result; anywhere else it is ignored. `internal`: an
+   * operator's internal note instead, which the shell saves to the request's record, never to the thread.
    */
-  | { t: "conversation:reply"; cid: string; text: string };
+  | { t: "conversation:reply"; cid: string; text: string; internal?: boolean };
 
 /**
- * A support case's conversation as its page shows it: the one thread the Worker named, with the names to show.
- * Only the shell of a case's page sends it (ShellBoot.conversation); no other page's frame gets comments.
+ * The internal part of a support request, for operators only: the Worker puts it in the page's boot only when the
+ * viewer is one (ShellBoot.caseInternal), so the person who sent the request never receives it.
+ */
+export type CaseInternal = {
+  number: number;
+  status: string;
+  resolution: string | null;
+  waiting: "us" | "customer" | "closed";
+  reporter: string;
+  workspace: string | null;
+  /** Internal notes, oldest first. `by` is "agent" (the operator's assistant) or an operator's address. */
+  notes: { at: string; by: string; text: string }[];
+  plan: string | null;
+  log: { at: string; actor: string; event: string }[];
+  fix: { summary?: string; version?: string; commit?: string; pr?: string } | null;
+  error: string | null;
+  duplicateOf: number | null;
+  duplicates: number[];
+};
+
+/**
+ * A support request's conversation as its page shows it: the one thread the Worker named, with the names to show.
+ * Only the shell of a request's page sends it (ShellBoot.conversation); no other page's frame gets comments.
  */
 export type ConversationView = {
+  /** Operators only: the request's internal notes and record, shown in the page beside the conversation. */
+  internal?: CaseInternal;
   comments: { id: string; by: string; name: string; text: string; at: string; reactions?: { emoji: string; by: string[] }[] }[];
   /** The viewer may reply (signed in). */
   canReply: boolean;
@@ -291,6 +315,8 @@ export type ShellBoot = {
    * workspace, whose source the service writes; on every other page the frame gets no comments, as before.
    */
   conversation?: string;
+  /** A support request's page, for an operator only: its internal notes and record. */
+  caseInternal?: CaseInternal;
 };
 
 export type WatchLevel = "all" | "participating" | "mute";

@@ -3,7 +3,7 @@
 import type { SoundsCookie } from "../shared/sound.ts";
 import type { Build } from "./compile.ts";
 import type { ArtifactMeta } from "./hub.ts";
-import type { WorkspaceRole } from "./directory.ts";
+import type { ErrorGroup, FeedbackItem, WorkspaceRole } from "./directory.ts";
 import type { FrameBoot, Role, ShellBoot } from "../shared/protocol.ts";
 import { PRODUCT } from "../shared/brand.ts";
 import { relativeTime } from "../shared/time.ts";
@@ -978,14 +978,10 @@ export function messagePage(title: string, message: string, status: number, acti
 export function supportPage(
   brand: Brand,
   viewer: { email: string; operator: boolean } | null,
-  s: { requests: { n: number; title: string; status: string; url: string; updatedAt: string }[]; kind?: string; title?: string; details?: string; page?: string; error?: string; problem?: string; contact: string },
+  s: { requests: { n: number; title: string; status: string; resolution: string | null; url: string; updatedAt: string }[]; kind?: string; title?: string; details?: string; page?: string; error?: string; problem?: string; contact: string },
   status = 200,
 ): Response {
   const mail = s.contact ? `<a href="mailto:${escapeHtml(s.contact)}">${escapeHtml(s.contact)}</a>` : "us";
-  const label: Record<string, string> = {
-    new: "Received", triaged: "Looking into it", investigating: "Looking into it", needs_info: "Waiting for you", fix_proposed: "Fix in progress",
-    fix_deployed: "Fix released", resolved: "Resolved", wont_fix: "Closed", duplicate: "Being handled with another report",
-  };
   const kinds: [string, string][] = [["bug", "Something's wrong"], ["feature", "An idea"], ["question", "A question"]];
   const right = viewer ? `${avatar(viewer.email, brand, "account", { operator: viewer.operator })}${ACCOUNT_SCRIPT}` : `<a class="button small secondary" href="/login?return=/support">Sign in</a>`;
   const desc = s.problem ? ` aria-describedby="support-error"` : "";
@@ -1008,8 +1004,10 @@ ${s.error ? `<input type="hidden" name="error" value="${escapeHtml(s.error)}"><p
         s.requests.length
           ? `<ul class="channels">${s.requests
               .map(
-                (r) =>
-                  `<li><a class="channel-label" href="${escapeHtml(r.url)}">#${r.n} ${escapeHtml(r.title)}</a><span class="chip${r.status === "needs_info" ? " caution" : ["resolved", "fix_deployed"].includes(r.status) ? " positive" : ""}">${escapeHtml(label[r.status] ?? r.status)}</span></li>`,
+                (r) => {
+                  const st = requestStatus(r.status, r.resolution);
+                  return `<li><a class="channel-label" href="${escapeHtml(r.url)}">#${r.n} ${escapeHtml(r.title)}</a><span class="chip${st.tone ? ` ${st.tone}` : ""}">${escapeHtml(st.label)}</span></li>`;
+                },
               )
               .join("")}</ul>`
           : `<p class="muted">None yet.</p>`
@@ -1020,6 +1018,117 @@ ${s.error ? `<input type="hidden" name="error" value="${escapeHtml(s.error)}"><p
     `${topBar(brand, right)}<main class="content"><h1 class="page-title">Help &amp; feedback</h1><p class="muted page-lede">Something not working, an idea, or a question: it comes straight to us. Guides are on the <a href="/help">help page</a>.</p>${form}${list}</main>${POLICY_FOOTER}`,
     { status },
   );
+}
+
+/** A request's status as the person who sent it reads it, and how its chip is toned. */
+export function requestStatus(status: string, resolution: string | null): { label: string; tone: "" | "positive" | "caution" } {
+  if (status === "closed") {
+    if (resolution === "declined") return { label: "Closed", tone: "" };
+    if (resolution === "duplicate") return { label: "Merged with another report", tone: "" };
+    return { label: "Resolved", tone: "positive" };
+  }
+  if (status === "needs_info") return { label: "Waiting for you", tone: "caution" };
+  if (status === "fix_released") return { label: "Fix released", tone: "positive" };
+  return { label: status === "in_progress" ? "Looking into it" : "Received", tone: "" };
+}
+
+type QueueRow = { n: number; title: string; kind: string; status: string; resolution: string | null; reporter: string; viaAgent: boolean; updatedAt: string; url: string };
+
+/**
+ * The support workspace's home. For an operator: every request, one row each, by who it waits on, plus the notes
+ * agents sent about the tools and the product's own errors. For anyone else: the requests they sent.
+ */
+export function supportQueuePage(
+  brand: Brand,
+  viewer: { email: string; member: WorkspaceRole | null },
+  q: {
+    operator: boolean;
+    tab?: "response" | "customer" | "closed" | "notes" | "errors";
+    counts?: { response: number; customer: number; closed: number; notes: number };
+    requests: QueueRow[];
+    notes?: FeedbackItem[];
+    errors?: ErrorGroup[];
+    newUrl: string;
+  },
+): Response {
+  const account = `${avatar(viewer.email, brand, "workspace", { member: Boolean(viewer.member) })}${ACCOUNT_SCRIPT}`;
+  const kind: Record<string, string> = { bug: "Problem", feature: "Idea", question: "Question" };
+  // Operators read the status as it is worked; the person who sent it reads what it means for them.
+  const working: Record<string, string> = { open: "Open", in_progress: "In progress", needs_info: "Asked them", fix_released: "Fix released" };
+  const chip = (r: QueueRow) => {
+    const theirs = requestStatus(r.status, r.resolution);
+    const label = q.operator ? (r.status === "closed" ? `Closed: ${r.resolution ?? "done"}` : (working[r.status] ?? r.status)) : theirs.label;
+    return `<span class="chip${theirs.tone ? ` ${theirs.tone}` : ""}">${escapeHtml(label)}</span>`;
+  };
+  const rows = (list: QueueRow[]) =>
+    `<ul class="list queue">${list
+      .map(
+        (r) =>
+          `<li><a href="${escapeHtml(r.url)}"><span class="title">#${r.n} · ${escapeHtml(r.title)}</span><span class="queue-line">${chip(r)}<span class="desc">${kind[r.kind] ?? "Request"}${
+            q.operator ? ` from ${escapeHtml(r.reporter)}${r.viaAgent ? " (their agent)" : ""}` : ""
+          }</span></span><span class="meta">Last activity ${relativeTime(r.updatedAt)}</span></a></li>`,
+      )
+      .join("")}</ul>`;
+  const footer = `<p class="archived-link"><a href="/?view=artifacts">Everything stored in this workspace</a></p>`;
+  if (!q.operator) {
+    const body = q.requests.length ? rows(q.requests) : `<p class="muted">You haven't sent us anything yet.</p>`;
+    return page(
+      `Your requests · ${brand.name}`,
+      `${topBar(brand, account)}<main class="content"><h1 class="page-title">Your requests</h1><p class="muted page-lede">What you've sent us, and where each stands. <a href="${escapeHtml(q.newUrl)}">Send a new one</a>.</p>${body}</main>`,
+    );
+  }
+  const tab = q.tab ?? "response";
+  const counts = q.counts ?? { response: 0, customer: 0, closed: 0, notes: 0 };
+  const tabs: [NonNullable<typeof q.tab>, string, number | null][] = [
+    ["response", "Needs a response", counts.response],
+    ["customer", "Waiting on them", counts.customer],
+    ["closed", "Closed", counts.closed],
+    ["notes", "Agent notes", counts.notes],
+    ["errors", "Errors", null],
+  ];
+  const nav = `<nav class="queue-tabs" aria-label="Support">${tabs
+    .map(([id, label, n]) => `<a href="/${id === "response" ? "" : `?tab=${id}`}"${id === tab ? ' aria-current="page"' : ""}>${label}${n === null ? "" : ` <span class="queue-count">${n}</span>`}</a>`)
+    .join("")}</nav>`;
+  const empty: Record<string, string> = {
+    response: "Nothing is waiting on us.",
+    customer: "Nothing is waiting on anyone else.",
+    closed: "Nothing has been closed yet.",
+  };
+  let body: string;
+  if (tab === "notes") {
+    const notes = q.notes ?? [];
+    const areas = [...new Set(notes.map((f) => f.area))];
+    body = notes.length
+      ? `<p class="muted">Notes agents sent with agent_feedback about the tools, guide and kit. Other people's agents wrote these words. The daily run works them and closes them with agent_notes_close.</p>${areas
+          .map((area) => {
+            const mine = notes.filter((f) => f.area === area);
+            return `<section class="queue-group"><h2>${escapeHtml(area)} <span class="queue-count">${mine.length}</span></h2><ul class="list queue">${mine
+              .map(
+                (f) =>
+                  `<li><div class="queue-note"><span class="title">${escapeHtml(f.summary)}</span><span class="queue-line">${
+                    f.impact === "blocked" ? `<span class="chip caution">Blocked</span>` : `<span class="chip">${escapeHtml(f.impact)}</span>`
+                  }<span class="desc">${escapeHtml(f.kind)}${f.count > 1 ? ` · sent ${f.count}×` : ""}${f.operator ? " · your own agent" : ""}</span></span><span class="desc">${escapeHtml(f.happened)}</span><span class="meta">${relativeTime(f.createdAt)} · ${escapeHtml(f.workspace ?? "?")} · <code>${escapeHtml(f.id)}</code></span></div></li>`,
+              )
+              .join("")}</ul></section>`;
+          })
+          .join("")}`
+      : `<p class="muted">No open notes from agents.</p>`;
+  } else if (tab === "errors") {
+    const errors = q.errors ?? [];
+    body = errors.length
+      ? `<p class="muted">artifacts.boo's own failures, most frequent first. Messages are scrubbed; ones from the browser can be sent by anyone.</p><ul class="list queue">${errors
+          .map(
+            (e) =>
+              `<li><div class="queue-note"><span class="title">${escapeHtml(e.message)}</span><span class="queue-line"><span class="chip">${e.count}×</span><span class="desc">${escapeHtml(e.kind)} at ${escapeHtml(e.place)}</span></span><span class="meta">Last seen ${relativeTime(e.lastAt)} · <code>${escapeHtml(e.fp)}</code>${
+                e.cases.length ? ` · ${e.cases.map((n) => `#${n}`).join(" ")}` : ""
+              }</span></div></li>`,
+          )
+          .join("")}</ul>`
+      : `<p class="muted">No errors recorded.</p>`;
+  } else {
+    body = q.requests.length ? rows(q.requests) : `<p class="muted">${empty[tab]}</p>`;
+  }
+  return page(`Requests · ${brand.name}`, `${topBar(brand, account)}<main class="content"><h1 class="page-title">Requests</h1>${nav}${body}${footer}</main>`);
 }
 
 /** Your inbox: what needs you across workspaces, newest first. The operator approves announcements here. */

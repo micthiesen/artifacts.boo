@@ -170,6 +170,8 @@ function maybeInit() {
 const canComment = boot.viewer.email !== null;
 /** A support case's page: the thread shown in the page (conversation.ts). */
 const conversationId = boot.conversation;
+/** For an operator on a request's page: its internal notes and record, as last heard from the Worker. */
+let caseInternal = boot.caseInternal;
 /** Replies from the page on their way, by cid. */
 const conversationPending = new Set<string>();
 let lastThreads: Thread[] = [];
@@ -186,7 +188,7 @@ function sendThreads(threads: Thread[]) {
 function sendConversation() {
   if (!conversationId || !initSent) return;
   const thread = drawer.thread(conversationId);
-  post({ t: "conversation", conversation: conversationView(thread, drawer.people(), boot.viewer.email, canComment) });
+  post({ t: "conversation", conversation: conversationView(thread, drawer.people(), boot.viewer.email, canComment, caseInternal) });
   const last = thread?.comments.at(-1)?.seq;
   if (last !== undefined && document.visibilityState === "visible") drawer.readUpTo(last);
 }
@@ -196,16 +198,31 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") sendConversation();
 });
 
-function replyFromPage(msg: { cid?: unknown; text?: unknown }) {
+function replyFromPage(msg: { cid?: unknown; text?: unknown; internal?: unknown }) {
   const reply = readReply(conversationId, canComment, msg);
   if (!reply) return;
   if ("error" in reply) return post({ t: "conversation:result", cid: reply.cid, ok: false, reason: reply.error });
+  if (reply.internal) return void saveNote(reply.cid, reply.text);
   if (socket?.readyState !== WebSocket.OPEN) {
     setStatus("Offline: reply not sent", "error");
     return post({ t: "conversation:result", cid: reply.cid, ok: false, reason: "You're offline. Your reply is kept here; send it again when you're back." });
   }
   conversationPending.add(reply.cid);
   socket.send(JSON.stringify({ t: "comment", cid: reply.cid, thread: conversationId, text: reply.text } satisfies SyncClientMessage));
+}
+
+/** An operator's internal note: saved to the request's record by the Worker (it checks who is asking), never to the thread. */
+async function saveNote(cid: string, text: string) {
+  try {
+    const res = await fetch("/api/support/note", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: boot.artifactId, text }) });
+    const body = (await res.json().catch(() => ({}))) as { internal?: typeof caseInternal; error?: string };
+    if (!res.ok || !body.internal) return post({ t: "conversation:result", cid, ok: false, reason: body.error ?? "That note didn't save. Try again." });
+    caseInternal = body.internal;
+    sendConversation();
+    post({ t: "conversation:result", cid, ok: true });
+  } catch {
+    post({ t: "conversation:result", cid, ok: false, reason: "You're offline. Your note is kept here; save it again when you're back." });
+  }
 }
 
 const toggle = document.createElement("button");
@@ -215,6 +232,8 @@ toggle.setAttribute("aria-controls", "threads");
 toggle.setAttribute("aria-expanded", "false");
 toggle.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5z"/></svg><span class="count"></span><span class="sr-only">Comments</span>`;
 presenceEl.after(toggle);
+// A request's page shows its one conversation in the page, so the drawer's button would only open a second copy of it.
+toggle.hidden = Boolean(conversationId);
 
 // Listen: reads the page aloud, where the browser can run the voice (WebAssembly in a worker). The tray and
 // everything behind it are made on the first press, so pages nobody listens to carry none of it.
@@ -226,7 +245,8 @@ listenButton.setAttribute("aria-label", "Listen");
 listenButton.title = "Listen: read this page aloud";
 listenButton.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h2.5A1.5 1.5 0 0 1 8 15.5v3A1.5 1.5 0 0 1 6.5 20H5.5A1.5 1.5 0 0 1 4 18.5zM20 14h-2.5a1.5 1.5 0 0 0-1.5 1.5v3a1.5 1.5 0 0 0 1.5 1.5h1a1.5 1.5 0 0 0 1.5-1.5z"/></svg>`;
 let listen: Listen | null = null;
-if (listenSupported()) {
+// Not on a support request: a conversation isn't a page to be read aloud.
+if (listenSupported() && !conversationId) {
   toggle.before(listenButton);
   listenButton.addEventListener("click", () => {
     listen ??= createListen({ title: boot.title, apex: boot.apex, post, host: document.querySelector(".shell")!, trigger: listenButton });
@@ -256,6 +276,7 @@ onKey("threads", () => drawer.keys());
 
 /** s in the frame: open Listen, or play and pause it (the frame has already said where to read from). */
 function listenKey() {
+  if (conversationId) return;
   if (!listenSupported()) return note("Listen doesn't work in this browser");
   listen ??= createListen({ title: boot.title, apex: boot.apex, post, host: document.querySelector(".shell")!, trigger: listenButton });
   listen.playPause();

@@ -133,12 +133,12 @@ export function setConversation(next: ConversationView) {
   emit();
 }
 
-/** Sends a reply to the conversation; resolves when the shell says it was saved or refused (and why). */
-export function sendReply(text: string): Promise<{ ok: boolean; reason?: string }> {
+/** Sends a reply to the conversation (or, for an operator, an internal note: `internal`); resolves when the shell says it was saved or refused (and why). */
+export function sendReply(text: string, internal = false): Promise<{ ok: boolean; reason?: string }> {
   const cid = Math.random().toString(36).slice(2, 12);
   return new Promise((resolve) => {
     replyWaiting.set(cid, resolve);
-    post({ t: "conversation:reply", cid, text });
+    post({ t: "conversation:reply", cid, text, ...(internal ? { internal: true } : {}) });
   });
 }
 export function replyResult(cid: string, ok: boolean, reason?: string) {

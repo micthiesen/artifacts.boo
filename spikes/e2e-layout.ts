@@ -1,8 +1,9 @@
 // Phone-width layout check (390 px) of every page against a deployed Worker,
 // in a throwaway workspace: fails on anything that sticks out sideways.
 // Usage: bun spikes/e2e-layout.ts   (reads DOMAIN and OPERATOR_TOKEN from .env; STAGE=<name> for a stage;
-// SITE_HOST=<a test hostname in the stage's SITE_DOMAINS> also measures a site's home page and a post)
-import { apex, call, check, cookieFor, finish, operator, origin, owner, setup, slug } from "./e2e-lib.ts";
+// SITE_HOST=<a test hostname in the stage's SITE_DOMAINS> also measures a site's home page and a post; on a stage
+// it also measures the support queue and a request's page)
+import { apex, call, check, cookieFor, domain, finish, operator, origin, owner, setup, slug } from "./e2e-lib.ts";
 
 await setup();
 const guest = `guest-${slug}@example.com`;
@@ -79,6 +80,41 @@ if (siteHost) {
   for (let i = 0; i < 40 && (await fetch(`https://${siteHost}/posts/layout/`)).status !== 200; i++) await Bun.sleep(3000);
   pages.push(["site home", `https://${siteHost}/`, undefined], ["site post", `https://${siteHost}/posts/layout/`, undefined], ["artifact with the Site controls (owner)", `${origin}/a/${postId}`, ownerHere]);
 }
+// Support, on a stage only (on prod it would leave a request in the real queue and reach the operators' phones):
+// the queue as an operator and as the person who sent a request, and a request's page with everything long.
+const stage = process.env.STAGE && process.env.STAGE !== "prod" ? process.env.STAGE : null;
+const op = (process.env.OPERATOR_EMAILS ?? "").split(",")[0].trim().toLowerCase();
+let opToken: { id: string; token: string } | null = null;
+if (stage && op) {
+  const support = `https://support--${stage}.${domain}`;
+  const sent = await call("support_report", { kind: "bug", title: long, details: `${long}. averyveryverylongwordthatcannotbreakanywhereonaphonescreenwithoutsomehelpfromthepage` });
+  const n = sent.structuredContent?.number as number;
+  check("a request for the support layout", Boolean(n), sent);
+  opToken = await operator(`/workspaces/support/tokens`, { email: op, label: "E2E layout check" });
+  const updated = await fetch(`${support}/mcp`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${opToken!.token}` },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "support_update", arguments: { case: n, status: "fix_released", message: long, note: `${long} https://example.com/a/very/long/address/that/keeps/going/and/going/and/going`, plan: `1. ${long}\n2. ${long}`, fix: { summary: long, version: "v1", commit: "0123456789abcdef0123456789abcdef01234567" } } },
+    }),
+  });
+  check("the request is updated", updated.status === 200, await updated.text());
+  const page = String(sent.structuredContent?.url ?? "");
+  const opThere = await cookieFor(op, new URL(support).hostname);
+  const ownerThere = await cookieFor(owner, new URL(support).hostname);
+  pages.push(
+    ["support queue (operator)", `${support}/`, opThere],
+    ["support queue, waiting on them", `${support}/?tab=customer`, opThere],
+    ["support queue, agent notes", `${support}/?tab=notes`, opThere],
+    ["support queue, errors", `${support}/?tab=errors`, opThere],
+    ["your requests (the person)", `${support}/`, ownerThere],
+    ["request (operator)", page, opThere],
+    ["request (the person)", page, ownerThere],
+  );
+}
 // The pricing page exists only while billing is on.
 if ((await fetch(`${apex}/pricing`)).status === 200) {
   // On Free, settings offers each paid plan; a plan chosen on the pricing page is carried by "your workspaces".
@@ -100,4 +136,5 @@ for (const [name, url, cookie] of pages) {
   }
 }
 if (siteHost) await operator(`/workspaces/${slug}/site`, { hosts: [] });
+if (opToken) await operator(`/workspaces/support/tokens`, { id: opToken.id, email: op }, "DELETE");
 await finish();

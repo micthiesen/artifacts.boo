@@ -30,7 +30,10 @@ test("a reply from the page goes only on a case's page, well formed, from someon
   const ok = { cid: "abc123", text: "  It's an iPhone  " };
   // Any other page: whatever the frame posts is ignored.
   expect(readReply(undefined, true, ok)).toBeNull();
-  expect(readReply("tabc", true, ok)).toEqual({ cid: "abc123", text: "It's an iPhone" });
+  expect(readReply("tabc", true, ok)).toEqual({ cid: "abc123", text: "It's an iPhone", internal: false });
+  // An operator's internal note is marked so only by a literal true.
+  expect(readReply("tabc", true, { ...ok, internal: true })).toMatchObject({ internal: true });
+  expect(readReply("tabc", true, { ...ok, internal: "yes" })).toMatchObject({ internal: false });
   expect(readReply("tabc", true, { cid: "bad cid!", text: "x" })).toBeNull();
   expect(readReply("tabc", true, { cid: "abc", text: 42 })).toBeNull();
   expect(readReply("tabc", true, { cid: "abc", text: "   " })).toEqual({ cid: "abc", error: "Write something to send." });

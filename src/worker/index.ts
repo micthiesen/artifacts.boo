@@ -32,6 +32,7 @@ import {
   inboxPage,
   switchPage,
   supportPage,
+  supportQueuePage,
   REPORT_REASONS,
   reportPage,
   type Brand,
@@ -39,7 +40,7 @@ import {
 import { prepareChannel, sendToChannel, type ChannelType } from "./notify.ts";
 import { isTestAddress, sendCode, sendInvite } from "./mail.ts";
 import { ops } from "./ops.ts";
-import { approveAnnouncement, browserOf, caseUrl, openCase, placeOf, recordProductError, SUPPORT_SLUG, supportHub, SupportError, type CaseKind } from "./support.ts";
+import { addNote, approveAnnouncement, browserOf, caseInternal, caseUrl, isOperator, openCase, placeOf, recordProductError, SUPPORT_SLUG, supportHub, SupportError, type CaseKind } from "./support.ts";
 import { publicMessage } from "./errors.ts";
 import { isPaidPlan, isPlan, PAID_PLANS, PLAN_ORDER, PLANS, type PaidPlanId } from "./plans.ts";
 import { BillingError, billingOn, billingReady, cancelSubscription, changeSubscriptionPlan, fetchSubscription, planFor, planSold, portalLink, PRICES, productFor, productPlans, readEvent, startCheckout, subscriptionLive, subscriptionMayCharge, verifyWebhook, type BillingUpdate } from "./billing.ts";
@@ -60,7 +61,7 @@ import {
   timingSafeEqual,
   verifyToken,
 } from "./session.ts";
-import { personKey, validSlug, WORKSPACE_LIST_KEY, type DirectoryApi, type WorkspaceRecord, type WorkspaceRole } from "./directory.ts";
+import { personKey, validSlug, WORKSPACE_LIST_KEY, type DirectoryApi, type SupportCase, type WorkspaceRecord, type WorkspaceRole } from "./directory.ts";
 import type { HubApi, Workspace } from "./hub.ts";
 import { RESERVED_PAGE_SLUGS, feedXml, sitePath, sitemapXml, validSiteHost } from "./site.ts";
 import { siteFrameDocument, siteHead, siteHomePage, siteMissingPage, sitePostPage } from "./site-pages.ts";
@@ -251,7 +252,7 @@ async function supportRoute(request: Request, url: URL, env: Env, viewer: { emai
     }
   };
   const requests = async () =>
-    viewer ? (await dir.supportCases({ reporter: viewer.email, limit: 50 })).filter((c) => c.artifactId).map((c) => ({ n: c.n, title: c.title, status: c.status, url: caseUrl(env, c), updatedAt: c.updatedAt })) : [];
+    viewer ? (await dir.supportCases({ reporter: viewer.email, limit: 50 })).filter((c) => c.artifactId).map((c) => ({ n: c.n, title: c.title, status: c.status, resolution: c.resolution, url: caseUrl(env, c), updatedAt: c.updatedAt })) : [];
   const from = ours(url.searchParams.get("from"));
   const errorCode = /^e[0-9a-f]{10}$/.test(url.searchParams.get("error") ?? "") ? url.searchParams.get("error")! : undefined;
   if (request.method !== "POST") {
@@ -357,6 +358,36 @@ function ourArtifactUrl(env: Env, raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The support workspace's home: the request queue. An operator sees every request by who it waits on, the agents'
+ * notes and the product's errors; anyone else sees the requests they sent.
+ */
+async function supportHome(url: URL, env: Env, hub: HubApi, email: string, brand: Brand): Promise<Response> {
+  const dir = directory(env);
+  const access = await hub.access(email);
+  const viewer = { email, member: access.member };
+  const row = (c: SupportCase) => ({ n: c.n, title: c.title, kind: c.kind, status: c.status, resolution: c.resolution, reporter: c.reporter, viaAgent: c.viaAgent, updatedAt: c.updatedAt, url: caseUrl(env, c) });
+  if (!isOperator(env, email)) {
+    const mine = (await dir.supportCases({ reporter: email.toLowerCase(), limit: 50 })).filter((c) => c.artifactId).map(row);
+    return supportQueuePage(brand, viewer, { operator: false, requests: mine, newUrl: `${apexOrigin(env)}/support` });
+  }
+  const TABS = ["response", "customer", "closed", "notes", "errors"] as const;
+  const asked = url.searchParams.get("tab");
+  const tab = (TABS as readonly string[]).includes(asked ?? "") ? (asked as (typeof TABS)[number]) : "response";
+  const waiting = { response: "us", customer: "customer", closed: "closed" } as const;
+  const count = async (w: SupportCase["waiting"]) => (await dir.supportCases({ waiting: w, limit: 200 })).length;
+  const feedback = await dir.feedbackCounts(new Date(Date.now() - 7 * 86_400_000).toISOString());
+  return supportQueuePage(brand, viewer, {
+    operator: true,
+    tab,
+    counts: { response: await count("us"), customer: await count("customer"), closed: await count("closed"), notes: feedback.open },
+    requests: tab in waiting ? (await dir.supportCases({ waiting: waiting[tab as keyof typeof waiting], byActivity: true, limit: 100 })).filter((c) => c.artifactId).map(row) : [],
+    ...(tab === "notes" ? { notes: await dir.feedbackItems({ limit: 200 }) } : {}),
+    ...(tab === "errors" ? { errors: await dir.errorGroups({ limit: 50 }) } : {}),
+    newUrl: `${apexOrigin(env)}/support`,
+  });
 }
 
 /** Where people reach us: the support address, else the first operator. */
@@ -584,6 +615,10 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     // Signed in on the apex already, this comes straight back signed in here.
     if (!viewer.email) return signIn(path);
     const archived = path === "/archived";
+    // The support workspace opens on its requests; everything stored there is still listed at /?view=artifacts.
+    if (slug === SUPPORT_SLUG && !archived && url.searchParams.get("view") !== "artifacts" && !url.searchParams.has("q") && !url.searchParams.has("page")) {
+      return supportHome(url, env, hub, viewer.email, brand);
+    }
     const data = await hub.indexData(viewer.email, { archived, q: url.searchParams.get("q"), page: url.searchParams.get("page") });
     brand.colour = data.colour;
     return indexPage({ email: viewer.email, member: data.member }, data, brand, data.summaries, archived, { mcpUrl: `${url.origin}/mcp`, name: `artifacts-${slug}` });
@@ -594,7 +629,7 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     brand.colour = (await hub.colourOf(viewer.email)).colour;
     return profilePage(viewer.email, "workspace", brand, Boolean(env.VAPID_PUBLIC_KEY), Boolean(env.PUSHOVER_TOKEN));
   }
-  if (path === "/api/me" || path.startsWith("/api/me/")) return workspaceMeApi(request, url, env, hub, session);
+  if (path === "/api/me" || path.startsWith("/api/me/") || path === "/api/support/note") return workspaceMeApi(request, url, env, hub, session);
   if (path === "/settings") {
     // With its query: back from checkout (?billing=done) or from the pricing page (?plan=) signed out, settings still knows.
     if (!viewer.email) return signIn(`/settings${url.search}`);
@@ -730,7 +765,11 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     const { meta, visit, member, backlinks, linkTitles, colours, site, siteSignIn } = opened as Extract<typeof opened, { meta: unknown }>;
     if (here.email && colours[here.email] !== undefined) brand.colour = colours[here.email];
     const token = await signToken(env.SESSION_SECRET, "frame", FRAME_TTL, { id, e: here.email, w: slug });
-    const conversation = slug === SUPPORT_SLUG ? await caseConversation(env, hub, id) : undefined;
+    // A support request's own page shows its conversation in the page, and gives an operator (nobody else) the
+    // request's internal notes and record. Anything else in the support workspace, and every other workspace, gets neither.
+    const request_ = slug === SUPPORT_SLUG ? await directory(env).supportCaseByArtifact(id) : null;
+    const conversation = request_ ? ((await hub.conversationOf(id)) ?? undefined) : undefined;
+    const internal = request_ && isOperator(env, here.email) ? await caseInternal(env, request_) : undefined;
     return shellPage(
       {
         artifactId: id,
@@ -750,6 +789,7 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
         ...(site ? { site } : {}),
         ...(siteSignIn ? { siteSignIn } : {}),
         ...(conversation ? { conversation } : {}),
+        ...(internal ? { caseInternal: internal } : {}),
         ...(visit ? { since: visit.since, readSeq: visit.readSeq, watch: visit.watch, ...(scoped ? {} : { pinned: visit.pinned }) } : {}),
       },
       brand,
@@ -893,17 +933,6 @@ async function readSmall(request: Request, max: number): Promise<string> {
     return "";
   }
   return text + decoder.decode();
-}
-
-/**
- * The thread a support case's page shows as its conversation, inside the page. Only a case's own page (its source
- * is the service's, and the person who sent it can't edit files) gets one; the case's internal notes and anything
- * else in the support workspace don't, and no other workspace is asked.
- */
-async function caseConversation(env: Env, hub: HubApi, id: string): Promise<string | undefined> {
-  if (!(await directory(env).supportCaseByArtifact(id))) return undefined;
-  const status = (await hub.state(id))["case/status"] as { thread?: unknown } | undefined;
-  return typeof status?.thread === "string" ? status.thread : undefined;
 }
 
 /**
@@ -2106,6 +2135,7 @@ async function ownerApi(request: Request, url: URL, env: Env, hub: HubApi, viewe
  * Per-artifact notification levels in this workspace (session cookie, same-origin JSON):
  * - GET  /api/me                     your levels here
  * - POST /api/me/watch {id, level}   set one (null resets to the default)
+ * - POST /api/support/note {id, text} an operator's internal note on a support request (the support workspace only)
  * - POST /api/me/inbox {seen?, items?, read?}  your unread inbox count; `seen` (an artifact you opened) reads its items first;
  *                                     `items` adds the latest few (the bell's panel), `read: "all"` marks everything read
  */
@@ -2113,7 +2143,7 @@ async function workspaceMeApi(request: Request, url: URL, env: Env, hub: HubApi,
   const email = viewer.email;
   if (!email) return Response.json({ error: "sign in first" }, { status: 401 });
   // A link session may only set the level of its own artifact.
-  if (viewer.only && !["/api/me/watch", "/api/me/since"].includes(url.pathname)) return Response.json({ error: "sign in first" }, { status: 401 });
+  if (viewer.only && !["/api/me/watch", "/api/me/since", "/api/support/note"].includes(url.pathname)) return Response.json({ error: "sign in first" }, { status: 401 });
   if (request.method !== "GET" && !sameOrigin(request, url)) return Response.json({ error: "bad origin" }, { status: 403 });
   try {
     if (url.pathname === "/api/me" && request.method === "GET") {
@@ -2164,6 +2194,18 @@ async function workspaceMeApi(request: Request, url: URL, env: Env, hub: HubApi,
       const body = await jsonBody(request);
       const level = body.level === null ? null : (String(body.level) as "all" | "participating" | "mute");
       return Response.json({ level: await hub.setWatchDefault(email, level) });
+    }
+    // An operator's internal note on a support request, from its page. addNote checks they are one.
+    if (url.pathname === "/api/support/note" && request.method === "POST") {
+      const body = await jsonBody(request);
+      const id = String(body.id ?? "");
+      if (slugOf(url.hostname, env) !== SUPPORT_SLUG || (viewer.only && viewer.only !== id)) return Response.json({ error: "not found" }, { status: 404 });
+      try {
+        return Response.json({ internal: await addNote(env, id, email, String(body.text ?? "")) });
+      } catch (err) {
+        if (err instanceof SupportError) return Response.json({ error: err.message }, { status: 400 });
+        throw err;
+      }
     }
     if (url.pathname === "/api/me/watch" && request.method === "POST") {
       const body = await jsonBody(request);
