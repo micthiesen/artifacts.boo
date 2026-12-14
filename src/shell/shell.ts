@@ -88,11 +88,17 @@ if (meSlot && boot.viewer.email) {
       copyLabel: "Copy page link",
     });
     // Archive and unarchive from the Manage panel or the archived bar; each tells the other.
-    const bar = mountArchiveBar(boot.artifactId, boot.archivedAt ?? null, true, () => panel?.reload());
+    const bar = mountArchiveBar(boot.artifactId, boot.archivedAt ?? null, true, () => panel?.reload(), Boolean(boot.site?.state?.live));
     // Where the workspace has a site: a bar when the page on screen is newer than the published one. It and
     // the panel's Site tab tell each other what they did.
     const siteBar = boot.site ? mountSiteBar(boot.artifactId, boot.version, boot.site.state, () => panel?.reload()) : null;
-    panel = initOwnerMenu(boot, avatar, (at) => bar.set(at), { isAdmin: boot.admin, onSite: (state) => siteBar?.set(state) });
+    panel = initOwnerMenu(boot, avatar, (at) => bar.set(at), {
+      isAdmin: boot.admin,
+      onSite: (state) => {
+        siteBar?.set(state);
+        bar.setOnSite(Boolean(state?.live));
+      },
+    });
   } else {
     mountAccountMenu(meSlot, boot.viewer.email, { ...common, copyLink: async () => location.href, copyLabel: "Copy page link" });
     if (boot.siteSignIn) mountSiteSignIn();

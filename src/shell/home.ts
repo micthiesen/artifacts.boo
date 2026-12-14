@@ -2,6 +2,7 @@
 // unarchive it from /archived, with an Undo toast either way. Anyone pins a
 // row to the top of their own list.
 import { setArchived } from "./archive.ts";
+import { unpublishSite } from "./site-publish.ts";
 import { setPinned } from "./pins.ts";
 import { motionMs } from "../shared/motion.ts";
 import { toast } from "./toast.ts";
@@ -172,11 +173,14 @@ document.addEventListener("click", (e) => {
   const archive = button.dataset.action === "archive";
   button.disabled = true;
   setArchived(id, archive).then(
-    () => {
+    (r) => {
       const list = removeRow(li);
       if (archive) adjustCount(1);
       adjustMatches(-1);
-      toast(archive ? `Archived “${title}”` : `Restored “${title}” to the main list`, { label: "Undo", run: () => undo(li, list, id, archive) });
+      // Archiving leaves a published page on the site; say so, with the way to take it off. Short, since a toast is
+      // one line and cuts a long title off.
+      const unpublish = archive && r.siteUrl ? { label: "Unpublish", run: () => void unpublishSite(id).then(() => toast(`“${title}” is off your site`), (err: Error) => toast(`Couldn't unpublish: ${err.message}`)) } : undefined;
+      toast(unpublish ? "Archived. Still on your site." : archive ? `Archived “${title}”` : `Restored “${title}” to the main list`, { label: "Undo", run: () => undo(li, list, id, archive) }, unpublish);
     },
     (err: Error) => {
       button.disabled = false;

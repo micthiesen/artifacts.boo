@@ -45,9 +45,9 @@ check("artifact_read says the draft is not on the site", draft.includes(`site: n
 const seen = await call("artifact_asset", { id, path: "assets/dot.png", view: true });
 check("artifact_asset shows the agent the picture", (seen.content ?? []).some((c: any) => c.type === "image" && c.mimeType === "image/png"), seen);
 
-// Publishing is the owner's, on the page: nothing an agent or the operator holds reaches it.
+// Publishing is the owner's, on the page: nothing an agent or the operator holds reaches it (site_views only reads counts).
 const tools = ((await rpc("tools/list")).body?.result?.tools ?? []) as { name: string }[];
-check("no tool publishes", tools.length > 0 && !tools.some((t) => /publish|site/i.test(t.name)), tools.map((t) => t.name));
+check("no tool publishes", tools.length > 0 && !tools.some((t) => /publish|site/i.test(t.name) && t.name !== "site_views"), tools.map((t) => t.name));
 const token = (await operator(`/workspaces/${slug}/tokens`, { email: owner })).token as string;
 const publishAs = (headers: Record<string, string>, payload: unknown, at = origin) =>
   fetch(`${at}/api/a/${id}/site`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(payload) });
@@ -169,6 +169,17 @@ const againBody = (await again.json()) as any;
 check("the owner publishes the new version", again.status === 200 && againBody.site?.version === 2 && againBody.site?.date === "2026-11-30", againBody);
 const newFrame = modules(await (await visit(`/frame/${id}?v=2`)).text());
 check("the site now shows it, with the later upload", newFrame.includes("SECONDWORD") && (await visit(`/frame/${id}?v=1`)).status === 404 && (await visit("/posts/first-week/assets/later.png")).status === 200, null);
+
+// Archiving hides it from its owner's list and leaves the site alone: still served, listed and counted.
+const archived = await call("artifact_update", { id, archived: true });
+check("archiving says it is still on the site", !archived.isError && text(archived).includes("Still on the site at"), text(archived));
+check("the archived post leaves the artifact list", !text(await call("artifact_list", {})).includes(id) && text(await call("artifact_list", { archived: true })).includes(id), null);
+const archivedPost = await visit("/posts/first-week/");
+check("the archived post still serves, with its frame and picture", archivedPost.status === 200 && (await visit(`/frame/${id}?v=2`)).status === 200 && (await visit("/posts/first-week/assets/dot.png")).status === 200, archivedPost.status);
+check("it stays on the home page, in the feed and in the sitemap", (await (await visit("/")).text()).includes("first-week") && (await (await visit("/feed.xml")).text()).includes("first-week") && (await (await visit("/sitemap.xml")).text()).includes("first-week"), null);
+const counted = text(await call("site_views", {}));
+check("its views are still counted and reported", counted.includes("first-week"), counted.slice(0, 400));
+await call("artifact_update", { id, archived: false });
 
 // Unpublishing takes it down everywhere.
 const down = await publishAs({ Cookie: ownerHere, Origin: origin }, { action: "unpublish" });

@@ -173,15 +173,24 @@ test("the site serves the published version only: a later save, upload or answer
   expect((await fetchAs(`${SITE}/posts/hello-there/assets/b.png`)).status).toBe(200);
   expect(await (await fetchAs(`${SITE}/posts/hello-there/`)).text()).toContain("<title>Renamed draft · ");
 
-  // Unpublished (or archived, or deleted): every address stops answering.
+  // Unpublished (or deleted): every address stops answering.
   expect((await post(id, { action: "unpublish" }, mia)).status).toBe(200);
   for (const path of ["/posts/hello-there/", `/frame/${id}?v=2`, "/posts/hello-there/assets/a.png", `/og/${id}.jpg`]) expect((await fetchAs(`${SITE}${path}`)).status).toBe(404);
   expect(await (await fetchAs(`${SITE}/feed.xml`)).text()).not.toContain("hello-there");
   expect(await (await fetchAs(`${SITE}/sitemap.xml`)).text()).not.toContain("hello-there");
   expect((await post(id, { action: "publish", version: 2 }, mia)).status).toBe(200);
+  // Archiving only hides it from its owner's list: the page, the home list, the feed and the sitemap keep it, and
+  // a newer version can still be published.
   h.hub.updateMeta(id, { archived: true });
-  expect((await fetchAs(`${SITE}/posts/hello-there/`)).status).toBe(404);
+  expect(h.hub.siteState(id)).toMatchObject({ live: true });
+  for (const path of ["/posts/hello-there/", `/frame/${id}?v=2`, "/posts/hello-there/assets/b.png"]) expect((await fetchAs(`${SITE}${path}`)).status).toBe(200);
+  for (const path of ["/", "/feed.xml", "/sitemap.xml"]) expect(await (await fetchAs(`${SITE}${path}`)).text()).toContain("hello-there");
+  expect((await post(id, { action: "publish", version: 2 }, mia)).status).toBe(200);
   h.hub.updateMeta(id, { archived: false });
+  expect((await fetchAs(`${SITE}/posts/hello-there/`)).status).toBe(200);
+  // Unpublish is still the one way off the site, archived or not.
+  h.hub.updateMeta(id, { archived: true });
+  expect((await post(id, { action: "unpublish" }, mia)).status).toBe(200);
   expect((await fetchAs(`${SITE}/posts/hello-there/`)).status).toBe(404);
 });
 
@@ -371,6 +380,13 @@ test("what an agent suggests for a first publish fills the owner's form and noth
   expect(h.hub.siteState(id)).toMatchObject({ kind: "post", slug: "mine", date: "2026-03-04" });
   expect((await overview()).proposal).toBeUndefined();
   expect((await fetchAs(`${SITE}/about/`)).status).toBe(404);
+
+  // An agent archiving a published artifact leaves it on the site, and is told so.
+  const archived = await call("artifact_update", { id, archived: true });
+  expect(archived.text).toContain("Still on the site at");
+  expect(h.hub.siteState(id)).toMatchObject({ live: true });
+  expect((await fetchAs(`${SITE}/posts/mine/`)).status).toBe(200);
+  expect((await call("artifact_update", { id, archived: false })).text).not.toContain("Still on the site");
 
   // Once it has an address, a suggestion is refused and changes nothing, on the site or off it (the title sent with it included).
   const published = await siteNow();

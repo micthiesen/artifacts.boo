@@ -3,7 +3,7 @@
 import { motionMs } from "../shared/motion.ts";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
-export function toast(message: string, action?: { label: string; run: () => void }) {
+export function toast(message: string, ...actions: ({ label: string; run: () => void } | undefined)[]) {
   document.querySelector(".toast")?.remove();
   clearTimeout(toastTimer);
   const el = document.createElement("div");
@@ -12,7 +12,8 @@ export function toast(message: string, action?: { label: string; run: () => void
   const text = document.createElement("span");
   text.textContent = message;
   el.append(text);
-  if (action) {
+  for (const action of actions) {
+    if (!action) continue;
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = action.label;

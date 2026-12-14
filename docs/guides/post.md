@@ -95,4 +95,6 @@ every file uploaded later, is a draft the site doesn't show until the owner
 publishes again: edit the same artifact, tell them what changed, and they
 publish the new version from the page (a bar there offers it). `artifact_list`
 and `artifact_read` say which version is on the site and whether newer changes
-are waiting. Archiving or deleting the artifact takes it off the site.
+are waiting. Archiving only hides the artifact from the list: a published post
+stays on the site, so archive the ones that are finished. Only unpublishing
+(the owner, from the page) or deleting the artifact takes it off the site.

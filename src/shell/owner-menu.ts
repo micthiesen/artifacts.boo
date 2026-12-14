@@ -1030,8 +1030,9 @@ export function initOwnerMenu(
     const archiveButton = btn(archived ? "Unarchive" : "Archive", "archive", () => {
       void act("archive", "settings", async () => {
         const r = await tool("artifact_update", { archived: !archived });
-        onArchived?.((r.data as { archivedAt?: string | null } | null)?.archivedAt ?? null);
-        return { text: archived ? "Back in the artifact list." : "Archived. It's hidden from the artifact list." };
+        const data = r.data as { archivedAt?: string | null; site?: { published?: boolean } } | null;
+        onArchived?.(data?.archivedAt ?? null);
+        return { text: archived ? "Back in the artifact list." : `Archived. It's hidden from the artifact list.${data?.site?.published ? " It's still on your site; Unpublish is under Site." : ""}` };
       });
     }, "button small secondary");
 
@@ -1046,7 +1047,7 @@ export function initOwnerMenu(
           { class: "muted om-small" },
           archived
             ? `Archived ${new Date(d.meta.archivedAt!).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}. It's hidden from everyone's artifact list but still opens at its link.`
-            : "Done with it? Archiving hides it from everyone's artifact list. It still opens at its link, keeps its history and comments, and you can unarchive it any time.",
+            : "Done with it? Archiving hides it from everyone's artifact list. It still opens at its link, keeps its history and comments, stays on your site if it's published there, and you can unarchive it any time.",
         ),
         h("div", {}, archiveButton),
       ),

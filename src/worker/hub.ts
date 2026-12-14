@@ -1432,11 +1432,8 @@ export class Workspace extends DurableObject {
     if (patch.description !== undefined) this.sql.exec(`UPDATE artifacts SET description = ? WHERE id = ?`, patch.description, id);
     if (patch.preview !== undefined) this.sql.exec(`UPDATE artifacts SET preview = ? WHERE id = ?`, patch.preview ? 1 : 0, id);
     // Archiving doesn't touch updated_at: it isn't a change to the content.
-    if (patch.archived === true) {
-      this.sql.exec(`UPDATE artifacts SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`, new Date().toISOString(), id);
-      // An archived artifact isn't on the site; unarchiving doesn't put it back (a person publishes).
-      this.siteUnpublish(id, null, "archived");
-    }
+    // Archiving only hides it from the lists. What's on the site stays there: unpublishing is its own act, a person's.
+    if (patch.archived === true) this.sql.exec(`UPDATE artifacts SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`, new Date().toISOString(), id);
     if (patch.archived === false) this.sql.exec(`UPDATE artifacts SET archived_at = NULL WHERE id = ?`, id);
     this.markDirty();
     return toMeta(this.sql.exec(`SELECT * FROM artifacts WHERE id = ?`, id).one());
@@ -2152,7 +2149,6 @@ export class Workspace extends DurableObject {
     if (!this.siteOrigin()) throw new HubError("this workspace has no site; whoever runs this deployment attaches a domain first");
     const row = this.requireArtifact(id);
     if (!by || this.roleFor(id, by) !== "owner") throw new HubError("only the artifact's owner or a workspace admin can publish it, from its page");
-    if (row.archived_at) throw new HubError("this artifact is archived; unarchive it before publishing");
     const current = row.version as number;
     const version = Number(input.version);
     if (!Number.isInteger(version)) throw new HubError("say which version to publish (the one on screen)");
@@ -2226,9 +2222,9 @@ export class Workspace extends DurableObject {
 
   /**
    * Take an artifact off the site: its address stops answering and it leaves the lists, feed and sitemap. The
-   * address stays this artifact's. `by` is the person (null when archiving did it).
+   * address stays this artifact's. Only a person does this, from the artifact's page; archiving never does.
    */
-  siteUnpublish(id: string, by: string | null, because?: string): SiteState | null {
+  siteUnpublish(id: string, by: string): SiteState | null {
     const row = this.sql.exec(`SELECT live, kind, slug, version FROM site_posts WHERE artifact_id = ?`, id).toArray()[0];
     if (!row?.live) return this.siteState(id);
     this.ctx.storage.transactionSync(() => {
@@ -2239,7 +2235,7 @@ export class Workspace extends DurableObject {
       );
       this.sql.exec(`DELETE FROM site_assets WHERE artifact_id = ?`, id);
       this.collectBlobs(id);
-      this.logEvent(id, by, "site", { action: "unpublish", version: row.version, kind: row.kind, slug: row.slug, ...(because ? { because } : {}) });
+      this.logEvent(id, by, "site", { action: "unpublish", version: row.version, kind: row.kind, slug: row.slug });
     });
     return this.siteState(id);
   }

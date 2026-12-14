@@ -618,7 +618,7 @@ export const TOOLS: Tool[] = [
     name: "artifact_update",
     title: "artifacts.boo: update details or archive",
     description:
-      "artifacts.boo: change an artifact's title or description, archive or unarchive it, or turn rich link previews on or off. Archiving hides an artifact the user is done with from everyone's list; it stays readable at its link with its history and can be unarchived. Prefer archiving over artifact_delete unless the user explicitly asks to delete. With preview on, links pasted into Slack, iMessage and similar apps show the title, description and a screenshot; off (the default for private artifacts), they show a generic card. In a workspace with a site, site suggests the kind, address and date for the artifact's first publish; it never publishes (only the owner does, from the artifact's page). Owner or workspace admin only.",
+      "artifacts.boo: change an artifact's title or description, archive or unarchive it, or turn rich link previews on or off. Archiving hides an artifact the user is done with from everyone's list and nothing else: it stays readable at its link with its history, can be unarchived, and if it is published on the workspace's site it stays there (only its owner unpublishes, from the artifact's page). Prefer archiving over artifact_delete unless the user explicitly asks to delete. With preview on, links pasted into Slack, iMessage and similar apps show the title, description and a screenshot; off (the default for private artifacts), they show a generic card. In a workspace with a site, site suggests the kind, address and date for the artifact's first publish; it never publishes (only the owner does, from the artifact's page). Owner or workspace admin only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -657,12 +657,17 @@ export const TOOLS: Tool[] = [
         archived: typeof args.archived === "boolean" ? args.archived : undefined,
       });
       const verb = args.archived === true ? "Archived" : args.archived === false ? "Unarchived" : "Updated";
+      const site = await hub.siteState(meta.id);
+      const stillOn = args.archived === true && site?.live ? `\nStill on the site at ${site.url}: archiving only hides it from the list. To take it off, its owner unpublishes it from the artifact's page (Manage, then Site).` : "";
       const suggestion = !proposed
         ? ""
         : proposed.proposal
           ? `\nSuggested for its first publish: ${proposalLine(proposed.proposal)}. Nothing is published: its owner sees this filled in on the artifact's page (Manage, then Site) and confirms or changes it there.${proposed.warnings.map((w) => `\nWarning: ${w}.`).join("")}`
           : "\nCleared what was suggested for its first publish.";
-      return { text: `${verb} ${meta.id}: ${meta.title}${suggestion}`, structured: proposed ? { ...meta, site: { published: false, proposal: proposed.proposal, warnings: proposed.warnings } } : meta };
+      return {
+        text: `${verb} ${meta.id}: ${meta.title}${stillOn}${suggestion}`,
+        structured: proposed ? { ...meta, site: { published: false, proposal: proposed.proposal, warnings: proposed.warnings } } : site ? { ...meta, site: siteInfo(site, meta.version) } : meta,
+      };
     },
   },
   {

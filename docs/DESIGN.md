@@ -199,7 +199,8 @@ upload is a draft that cannot reach the site until someone publishes again,
 and the draft keeps its own sharing. The address is permanent once
 published: unpublishing takes the page down (the address answers 404 and
 leaves the feed and sitemap) and keeps the address for that artifact;
-archiving unpublishes, and deleting frees the address.
+archiving only hides the artifact from the lists and leaves the site alone,
+and deleting frees the address.
 
 **The site domain is public, anonymous and read-only.** It serves the home
 page, posts and pages, their uploaded files, a preview image, the RSS feed,

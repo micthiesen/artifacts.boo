@@ -746,6 +746,9 @@ div.thread-anchor { cursor: default; }
   color: var(--primary); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
 }
 .toast button:hover { background: var(--accent); }
+/* Two actions (Undo and Unpublish after archiving a published page): the words get a line of their own, so a phone doesn't cut them off. */
+.toast:has(button + button) { flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
+.toast:has(button + button) span { flex: 1 1 100%; white-space: normal; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, .5rem); } }
 /* A toast that times out drops away quickly (src/shell/toast.ts waits --motion-fast before removing it). */
 .toast.leaving { opacity: 0; translate: 0 .5rem; pointer-events: none; transition: opacity var(--motion-fast) var(--motion-ease), translate var(--motion-fast) var(--motion-ease); }
