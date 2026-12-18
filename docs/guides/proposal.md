@@ -55,6 +55,13 @@ Once answers are in, the page becomes the record of what was decided:
 
 - Keep every answered `Decision` on the page with its id unchanged: removing
   it hides the answer, and a new id starts empty.
+- An answer given in chat, not on the page: you can't set a Decision, so
+  don't write "Decided" into its description or a Callout beside it (the
+  page then says decided and open at once). Append a `Log` entry with who
+  decided, when and what, rewrite the Summary, and take that open Decision
+  off the page; or ask them to tap it, which keeps it signed.
+- Once it's approved and work starts, the page becomes a spec: read topic
+  `"spec"` and rewrite it in place.
 - Rewrite the `Summary` to say what was decided and where the work stands.
   Never add a Callout on top that contradicts the Summary below it.
 - Record progress in a `<Log>` over `data/log.json` ("Built in one PR",

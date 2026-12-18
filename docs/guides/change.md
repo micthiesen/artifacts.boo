@@ -104,7 +104,9 @@ or an optional field is malformed (the reason says how to fix it).
   "caption"}]`, each an image you uploaded with `artifact_asset`
   (`"assets/menu-before.png"`). With both, phones get a Before / After switch
   and wide screens show them side by side. Use them when the change is
-  something you see; capture both at the same size. Screenshots you took for
+  something you see; capture both at the same size, and at phone width or
+  cropped to the part that changed (a full desktop page is unreadable at
+  390 px). Screenshots you took for
   the pull request belong here too: upload the same files. A link saying
   "screenshots on the PR" makes a phone reader leave the page.
 - `links` (optional): up to 4 more links beside `url`, `[{"label", "url"}]`:
@@ -168,7 +170,8 @@ or an optional field is malformed (the reason says how to fix it).
   `note` (anything else, briefly: what failed, what it skipped), `link` (the
   CI run). A test you ran before the fix to show it
   failed is `"expect": "fail"`: it shows as "Failed first", evidence, not a
-  failure. Something you'd want checked before merging that nobody ran is
+  failure. The same goes for a check run against a deliberately broken
+  commit to show it catches the break: say which in its `note`. Something you'd want checked before merging that nobody ran is
   `"ran": false`.
 - `verify` (optional): `{steps, expected}`, 1 to 6 steps to check it once it
   ships, and what they should show. Post-merge checks go in `verify`, not

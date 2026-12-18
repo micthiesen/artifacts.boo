@@ -28,6 +28,7 @@ import changeGuide from "../../docs/guides/change.md";
 import shortlistGuide from "../../docs/guides/shortlist.md";
 import findingsGuide from "../../docs/guides/findings.md";
 import proposalGuide from "../../docs/guides/proposal.md";
+import specGuide from "../../docs/guides/spec.md";
 import trackerGuide from "../../docs/guides/tracker.md";
 import postGuide from "../../docs/guides/post.md";
 
@@ -55,7 +56,7 @@ export function splitGuide(...docs: string[]): { core: string; topics: Record<st
 }
 const GUIDE = splitGuide(guideIntro, catalog);
 /** Recipes for special kinds of artifact, and the parts of the guide most pages don't need, kept out of the general guide so it stays short. */
-const GUIDE_TOPICS: Record<string, string> = { ...GUIDE.topics, change: changeGuide, shortlist: shortlistGuide, findings: findingsGuide, proposal: proposalGuide, tracker: trackerGuide, post: postGuide };
+const GUIDE_TOPICS: Record<string, string> = { ...GUIDE.topics, change: changeGuide, shortlist: shortlistGuide, findings: findingsGuide, proposal: proposalGuide, spec: specGuide, tracker: trackerGuide, post: postGuide };
 
 type Hub = HubApi;
 export type Ctx = {
@@ -355,11 +356,11 @@ export const TOOLS: Tool[] = [
     name: "artifact_guide",
     title: "artifacts.boo: authoring guide",
     description:
-      "artifacts.boo: returns the core authoring guide and component reference, enough for a report or a simple app. Read it once before writing your first artifact. Read a topic too before using what it covers: \"scene\" for a 3D <Scene>, \"live\" for components people use on the page (Poll, Checklist, Comments, Notes, Approval, Form, Ledger, Decision) and the shared-state hooks, \"feedback\" for reader comments, events and read receipts. Special kinds of artifact have their own recipe as a topic: \"change\" for a guide to a code change (a pull request or branch walkthrough for someone with no context), \"shortlist\" for choosing between real options (providers, products, plans), \"findings\" for an audit or review (performance, cost, CI, security: what to fix), \"proposal\" for a plan or design someone must choose on before you build it, \"tracker\" for a page scheduled runs keep up toward one goal (a search, a watch, an errand), \"post\" for a post or page its owner publishes to the workspace's site (a blog on its own domain).",
+      "artifacts.boo: returns the core authoring guide and component reference, enough for a report or a simple app. Read it once before writing your first artifact. Read a topic too before using what it covers: \"scene\" for a 3D <Scene>, \"live\" for components people use on the page (Poll, Checklist, Comments, Notes, Approval, Form, Ledger, Decision) and the shared-state hooks, \"feedback\" for reader comments, events and read receipts. Special kinds of artifact have their own recipe as a topic: \"change\" for a guide to a code change (a pull request or branch walkthrough for someone with no context), \"shortlist\" for choosing between real options (providers, products, plans), \"findings\" for an audit or review (performance, cost, CI, security: what to fix), \"proposal\" for a plan or design someone must choose on before you build it, \"spec\" for what an approved proposal becomes (the page the work is built from), \"tracker\" for a page scheduled runs keep up toward one goal (a search, a watch, an errand), \"post\" for a post or page its owner publishes to the workspace's site (a blog on its own domain).",
     inputSchema: {
       type: "object",
       properties: {
-        topic: { type: "string", enum: Object.keys(GUIDE_TOPICS), description: "A part of the guide instead of the core: \"scene\", \"live\" or \"feedback\"; or a recipe for one kind of artifact: \"change\" explains a code change, \"shortlist\" compares real options to choose between, \"findings\" is an audit or review, \"proposal\" asks for decisions before building, \"tracker\" is kept up by scheduled runs, \"post\" is written for the workspace's site." },
+        topic: { type: "string", enum: Object.keys(GUIDE_TOPICS), description: "A part of the guide instead of the core: \"scene\", \"live\" or \"feedback\"; or a recipe for one kind of artifact: \"change\" explains a code change, \"shortlist\" compares real options to choose between, \"findings\" is an audit or review, \"proposal\" asks for decisions before building, \"spec\" is the approved plan work is built from, \"tracker\" is kept up by scheduled runs, \"post\" is written for the workspace's site." },
       },
       additionalProperties: false,
     },

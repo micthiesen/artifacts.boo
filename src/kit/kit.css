@@ -279,19 +279,20 @@ details:not([class]) > :last-child:not(summary) {
   }
   /* Label in a left column, the cell's content (text, links, code, several of them) flowing beside it. */
   .md-cards td {
-    position: relative;
+    display: flow-root;
     min-width: 0 !important;
     padding: 0.15rem 0 0.15rem 40% !important;
     overflow-wrap: anywhere;
   }
+  /* The label wraps, as <Table>'s card labels do (cut short, two long headers read the same), so it floats
+     into the padding and the cell grows to hold it. Its percentages are of the cell's content box, 60% of
+     the cell: two thirds of that is the 40% column. */
   .md-cards td::before {
     content: attr(data-label);
-    position: absolute;
-    left: 0;
-    width: calc(40% - 0.75rem);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    float: left;
+    width: calc(66.667% - 0.75rem);
+    margin-left: -66.667%;
+    overflow-wrap: anywhere;
     color: var(--muted-foreground);
   }
   .md-cards td:first-child {

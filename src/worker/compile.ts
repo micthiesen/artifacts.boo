@@ -812,6 +812,14 @@ function pageProseWarnings(code: Record<string, string>, data: Record<string, Js
     const m = CHECKED_DATE.exec(mdx);
     if (m) out.push(`"${m[0]}" is a hand-written freshness line: use <AsOf checked="YYYY-MM-DD" next="…"> so it ages on its own`);
   }
+  // Props that do nothing still save, and the page then says something else than its author meant.
+  if (kitTags(code, "Callout").some((attrs) => /(?<![\w-])(?:type|variant|kind)=/.test(attrs) && !/(?<![\w-])tone=/.test(attrs))) {
+    out.push(`<Callout> takes tone ("info", "success", "warning" or "danger"), not type or variant: without it this one shows as info`);
+  }
+  // An answer given in chat and typed into the question: the page then reads decided and open at once.
+  if (kitTags(code, "Decision").some((attrs) => /\bdescription=\{?["'`]\s*(?:decided|answered|resolved)\b/i.test(attrs))) {
+    out.push(`A <Decision> whose description says it was decided still shows as open: only its reader can answer it. Ask them to answer on the page, or record the answer in a <Log> entry (who, when, what) and take the open Decision off`);
+  }
   for (const attrs of kitTags(code, "Table")) {
     const file = /\bdata=["']([^"']+)["']/.exec(attrs)?.[1];
     if (!file || /\blimit=/.test(attrs) || /\bcards=["']never["']/.test(attrs)) continue;

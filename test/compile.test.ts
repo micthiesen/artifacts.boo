@@ -228,6 +228,12 @@ test("save warnings for dated headings, hand-written freshness and wide tables",
   expect(fresh('<AsOf checked="2026-10-29" />\nLast checked 24 October')).toEqual([]);
   expect(fresh("As of now we agree. `as of May 5`")).toEqual([]);
 
+  const says = (s: string, part: string) => dataWarnings({ "index.mdx": s }, {}).some((w) => w.includes(part));
+  expect(says('<Callout type="warning">Careful</Callout>', "takes tone")).toBe(true);
+  expect(says('<Callout tone="warning">Careful</Callout>', "takes tone")).toBe(false);
+  expect(says('<Decision id="a" question="Ship?" options={["Yes", "No"]} description="Decided 3 May in chat: yes" />', "still shows as open")).toBe(true);
+  expect(says('<Decision id="a" question="Ship?" options={["Yes", "No"]} description="Deciding this unblocks the build" />', "still shows as open")).toBe(false);
+
   const rows = Array.from({ length: 40 }, (_, i) => ({ a: i, b: "x", c: "y", d: "z" }));
   const wide = (tag: string) => dataWarnings({ "index.mdx": tag }, { "data/r.json": rows as never }).filter((w) => w.includes("cards"));
   expect(wide('<Table data="r.json" />')[0]).toContain("40 cards");
