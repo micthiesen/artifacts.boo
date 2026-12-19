@@ -492,6 +492,18 @@ const PUBLIC_MAIL_DOMAINS = new Set([
   "outlook.de", "outlook.fr", "live.co.uk", "live.de", "live.fr", "comcast.net", "att.net", "verizon.net", "sbcglobal.net",
 ]);
 
+/** Applies JSON Patch operations to one data file among an artifact's files, in place. */
+function patchDataFile(files: Record<string, string>, path: string, ops: JsonPatchOp[]): void {
+  if (!path.startsWith("data/") || !(path in files)) throw new EditError(`no data file ${path}`);
+  let doc: unknown;
+  try {
+    doc = JSON.parse(files[path]!);
+  } catch (err) {
+    throw new EditError(`${path} is not valid JSON: ${(err as Error).message}`);
+  }
+  files[path] = `${JSON.stringify(applyJsonPatch(doc, ops), null, 2)}\n`;
+}
+
 export class Workspace extends DurableObject {
   private sql: SqlStorage;
   private hubEnv: HubEnv;
@@ -1377,10 +1389,12 @@ export class Workspace extends DurableObject {
     return { ok: true, id, version: 1, files: Object.keys(input.files).sort(), ...(warnings?.length ? { warnings } : {}) };
   }
 
-  async editText(id: string, path: string, edits: TextEdit[], baseVersion?: number, opts: ChangeOptions = {}): Promise<WriteResult> {
+  /** `patches` change data files in the same save: a page edit and the log entry that goes with it are one version. */
+  async editText(id: string, path: string, edits: TextEdit[], baseVersion?: number, opts: ChangeOptions = {}, patches: { path: string; ops: JsonPatchOp[] }[] = []): Promise<WriteResult> {
     return this.change(id, baseVersion, opts.note || `edit ${path}`, opts, (files) => {
       if (!(path in files)) throw new EditError(`no file ${path}; files: ${Object.keys(files).join(", ")}`);
       files[path] = applyTextEdits(path, files[path], edits);
+      for (const p of patches) patchDataFile(files, p.path, p.ops);
     });
   }
 
@@ -1401,16 +1415,7 @@ export class Workspace extends DurableObject {
   }
 
   async patchData(id: string, path: string, ops: JsonPatchOp[], baseVersion?: number, opts: ChangeOptions = {}): Promise<WriteResult> {
-    return this.change(id, baseVersion, opts.note || `patch ${path}`, opts, (files) => {
-      if (!path.startsWith("data/") || !(path in files)) throw new EditError(`no data file ${path}`);
-      let doc: unknown;
-      try {
-        doc = JSON.parse(files[path]);
-      } catch (err) {
-        throw new EditError(`${path} is not valid JSON: ${(err as Error).message}`);
-      }
-      files[path] = `${JSON.stringify(applyJsonPatch(doc, ops), null, 2)}\n`;
-    });
+    return this.change(id, baseVersion, opts.note || `patch ${path}`, opts, (files) => patchDataFile(files, path, ops));
   }
 
   async revert(id: string, version: number, opts: ChangeOptions = {}): Promise<WriteResult> {

@@ -52,9 +52,8 @@ progress is a data patch, not a rewrite.
   saying what changed and who asked, and pass a `note` on the save.
 - **New open questions are Decisions**, placed above "What people see" until
   answered, then moved down with the rest.
-- **Page edits and their log entry go in one save** when both are whole-file
-  writes (`artifact_write_files`); otherwise make the data patch first and
-  give both saves the same `note`.
+- **A page edit and its log entry go in one save**: `artifact_edit` with
+  `patches` for `data/log.json` and `data/tasks.json`.
 
 ## Finish
 

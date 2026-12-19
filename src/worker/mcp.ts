@@ -127,6 +127,16 @@ const FEEDBACK_AREA_MAX = 40;
 /** About 4 KB a note at most. */
 const FEEDBACK_CAPS = { summary: 120, expected: 500, happened: 1000, workaround: 500, repro: 2000 };
 const FEEDBACK_OPEN_MAX_SHOWN = 500;
+const jsonPatchOp = {
+  type: "object",
+  properties: {
+    op: { type: "string", enum: ["add", "remove", "replace", "move", "copy", "test"] },
+    path: { type: "string" },
+    from: { type: "string" },
+    value: {},
+  },
+  required: ["op", "path"],
+};
 const baseVersion = {
   type: "integer",
   description: "Optional: the version you last read. The write is rejected if the artifact changed since.",
@@ -550,7 +560,7 @@ export const TOOLS: Tool[] = [
     name: "artifact_edit",
     title: "artifacts.boo: edit file",
     description:
-      "artifacts.boo: change one file with exact find-and-replace edits, applied in order. Each oldText must match exactly once (whitespace included) unless replaceAll is set. All-or-nothing: if an edit misses or the result fails to compile, nothing is saved and the errors are returned. Prefer this for small code or text changes. Owner or workspace admin only.",
+      "artifacts.boo: change one file with exact find-and-replace edits, applied in order. Each oldText must match exactly once (whitespace included) unless replaceAll is set. All-or-nothing: if an edit misses or the result fails to compile, nothing is saved and the errors are returned. Prefer this for small code or text changes. Pass patches to change data/*.json files in the same save (a page edit with its log entry), instead of a second call to artifact_patch_data. Owner or workspace admin only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -566,6 +576,16 @@ export const TOOLS: Tool[] = [
             additionalProperties: false,
           },
         },
+        patches: {
+          type: "array",
+          description: 'Optional: JSON Patch changes to data files, saved with the edit as one version, e.g. [{"path":"data/log.json","ops":[{"op":"add","path":"/-","value":{...}}]}].',
+          items: {
+            type: "object",
+            properties: { path: { type: "string", description: 'e.g. "data/log.json"' }, ops: { type: "array", minItems: 1, items: jsonPatchOp } },
+            required: ["path", "ops"],
+            additionalProperties: false,
+          },
+        },
         baseVersion,
         ...changeProps,
       },
@@ -573,11 +593,16 @@ export const TOOLS: Tool[] = [
       additionalProperties: false,
     },
     need: "owner",
-    run: async (args, ctx) =>
-      writeResult(
-        await ctx.hub.editText(String(args.id), String(args.path), args.edits as never, args.baseVersion as number | undefined, changeOptions(args, ctx)),
+    run: async (args, ctx) => {
+      const patches = args.patches === undefined ? [] : args.patches;
+      if (!Array.isArray(patches) || patches.some((p) => !p || typeof p !== "object" || typeof (p as Json).path !== "string" || !Array.isArray((p as Json).ops))) {
+        return { isError: true, text: 'patches is a list of {path, ops}, e.g. [{"path":"data/log.json","ops":[{"op":"add","path":"/-","value":{}}]}].' };
+      }
+      return writeResult(
+        await ctx.hub.editText(String(args.id), String(args.path), args.edits as never, args.baseVersion as number | undefined, changeOptions(args, ctx), patches as never),
         ctx,
-      ),
+      );
+    },
   },
   {
     name: "artifact_patch_data",
@@ -589,20 +614,7 @@ export const TOOLS: Tool[] = [
       properties: {
         id,
         path: { type: "string", description: 'e.g. "data/rows.json"' },
-        ops: {
-          type: "array",
-          minItems: 1,
-          items: {
-            type: "object",
-            properties: {
-              op: { type: "string", enum: ["add", "remove", "replace", "move", "copy", "test"] },
-              path: { type: "string" },
-              from: { type: "string" },
-              value: {},
-            },
-            required: ["op", "path"],
-          },
-        },
+        ops: { type: "array", minItems: 1, items: jsonPatchOp },
         baseVersion,
         ...changeProps,
       },

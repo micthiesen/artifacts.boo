@@ -9,7 +9,7 @@ await setup();
 const guest = `guest-${slug}@example.com`;
 const long = "A deliberately long title that keeps going to see whether it wraps on a phone screen";
 const files = {
-  "index.mdx": `import Box from "./box";\n\n# ${long}\n\n<Summary>Wide things below.</Summary>\n\n<Approval id="go" title="${long}" approvers={["${guest}"]} />\n\n<Form id="f" fields={[{ name: "team", label: "Team", type: "select", options: ["${long}"] }]} />\n\n<Box />\n\n| Name | ${long} | Another quite long column heading (percent of total) |\n|---|---|---|\n| First | 1 | 2 |\n| Second | 3 | 4 |\n\n<Comments />\n`,
+  "index.mdx": `import Box from "./box";\n\n# ${long}\n\n<Summary>Wide things below.</Summary>\n\n<Approval id="go" title="${long}" approvers={["${guest}"]} />\n\n<Form id="f" fields={[{ name: "team", label: "Team", type: "select", options: ["${long}"] }]} />\n\n<Box />\n\n| Name | ${long} | Another quite long column heading (percent of total) |\n|---|---|---|\n| First | 1 | 2 |\n| Second | 3 | 4 |\n\n\`\`\`\n${long} ${long}\n\`\`\`\n\n<Decision id="d" question="${long}" options={["${long}", "No"]} decided={{ choice: "No", by: "${guest}", on: "2026-12-18", note: "${long}" }} />\n\n<Comments />\n`,
   // A scene whose title, description and label are all too long for a phone.
   "box.tsx": `import * as THREE from "three";\nimport { Scene } from "@a/ui";\nexport default () => <Scene title="${long}" description="${long}" build={({ scene, solid, label }) => { const box = solid(new THREE.BoxGeometry(3, 1, 1)); scene.add(box); label("${long}", box); }} />;\n`,
 };

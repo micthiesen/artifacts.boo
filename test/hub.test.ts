@@ -33,6 +33,24 @@ test("editText bumps version and history records notes", async () => {
   expect(notes).toContain("edit index.mdx");
 });
 
+test("editText with patches changes the page and its data in one version, or neither", async () => {
+  const r0 = await h.hub.create({ title: "Doc", files: { "index.mdx": "# Hello\n\nSome text.\n\n<Log />\n", "data/log.json": "[]\n" }, owner: OWNER });
+  if (!r0.ok) throw new Error(JSON.stringify(r0.errors));
+  const entry = { date: "2026-12-18", text: "Reworded" };
+  const r = await h.hub.editText(r0.id, "index.mdx", [{ oldText: "Some text.", newText: "Other text." }], undefined, { note: "Reworded" }, [
+    { path: "data/log.json", ops: [{ op: "add", path: "/-", value: entry }] },
+  ]);
+  expect(r).toMatchObject({ ok: true, version: 2 });
+  expect(h.hub.files(r0.id)["index.mdx"]).toContain("Other text.");
+  expect(JSON.parse(h.hub.files(r0.id)["data/log.json"]!)).toEqual([entry]);
+  // A patch that can't apply saves nothing, the text edit included.
+  const bad = await h.hub.editText(r0.id, "index.mdx", [{ oldText: "Other text.", newText: "Third text." }], undefined, {}, [{ path: "data/missing.json", ops: [{ op: "add", path: "/-", value: 1 }] }]);
+  expect(bad.ok).toBe(false);
+  expect(JSON.stringify(bad)).toContain("no data file data/missing.json");
+  expect(h.hub.files(r0.id)["index.mdx"]).toContain("Other text.");
+  expect(h.hub.history(r0.id)).toHaveLength(2);
+});
+
 test("share and roleFor for exact email and @domain", async () => {
   const id = await make();
   h.hub.share(id, {

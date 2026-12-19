@@ -9,16 +9,64 @@ import { useOverflowCards, usePhone } from "./table.tsx";
 
 type P<T extends keyof React.JSX.IntrinsicElements> = React.ComponentProps<T>;
 
-/** A fenced code block. */
+/** Copies from inside the frame, where the browser holds it to the reader's own click. The old command works in every
+ * sandboxed frame; the Clipboard API is the fallback where a browser has dropped it. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px";
+    document.body.appendChild(area);
+    const back = document.activeElement as HTMLElement | null;
+    area.select();
+    const ok = typeof document.execCommand === "function" && document.execCommand("copy");
+    area.remove();
+    back?.focus({ preventScroll: true });
+    if (ok) return true;
+  } catch {
+    // Fall through to the Clipboard API.
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A fenced code block, with a button that copies it: what's in one is usually there to be pasted somewhere. */
 function PlainPre({ className, ...p }: P<"pre">) {
+  const pre = React.useRef<HTMLPreElement>(null);
+  const [state, setState] = React.useState<"idle" | "copied" | "failed">("idle");
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => () => clearTimeout(timer.current), []);
+  async function copy() {
+    const ok = await copyText((pre.current?.textContent ?? "").replace(/\n$/, ""));
+    setState(ok ? "copied" : "failed");
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2000);
+  }
   return (
-    <pre
-      className={cn(
-        "my-6 overflow-x-auto rounded-lg border border-border bg-black/25 px-4 py-3.5 font-mono text-[13px] leading-relaxed text-foreground/[0.92] [&_code]:border-0 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[inherit] [&_code]:break-normal",
-        className,
-      )}
-      {...p}
-    />
+    <div className="relative my-6">
+      <pre
+        ref={pre}
+        className={cn(
+          "overflow-x-auto rounded-lg border border-border bg-black/25 py-3.5 pr-18 pl-4 font-mono text-[13px] leading-relaxed text-foreground/[0.92] [&_code]:border-0 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[inherit] [&_code]:break-normal",
+          className,
+        )}
+        {...p}
+      />
+      <button
+        type="button"
+        onClick={copy}
+        data-speak="skip"
+        className="absolute top-1.5 right-1.5 h-7 rounded-md border border-border bg-card px-2 text-[12px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:focus-halo active:bg-muted print:hidden"
+      >
+        <span role="status">{state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"}</span>
+        <span className="sr-only"> code</span>
+      </button>
+    </div>
   );
 }
 
