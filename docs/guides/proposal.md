@@ -55,11 +55,12 @@ Once answers are in, the page becomes the record of what was decided:
 
 - Keep every answered `Decision` on the page with its id unchanged: removing
   it hides the answer, and a new id starts empty.
-- An answer given in chat, not on the page: you can't set a Decision, so
-  don't write "Decided" into its description or a Callout beside it (the
-  page then says decided and open at once). Append a `Log` entry with who
-  decided, when and what, rewrite the Summary, and take that open Decision
-  off the page; or ask them to tap it, which keeps it signed.
+- An answer given in chat, not on the page: record it on its Decision with
+  `decided={{ choice: "<the option's value>", by: "<their email>", on:
+  "2026-12-18", note: "<their words>" }}`, and rewrite the Summary. Never
+  write "Decided" into the description or a Callout beside it: the page
+  then says decided and open at once. The record shows as written down by
+  you, not signed; they can still answer on the page, which replaces it.
 - Once it's approved and work starts, the page becomes a spec: read topic
   `"spec"` and rewrite it in place.
 - Rewrite the `Summary` to say what was decided and where the work stands.

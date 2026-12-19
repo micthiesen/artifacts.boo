@@ -37,7 +37,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-async function show(shared: Record<string, unknown>, props: { deciders?: string[] } = {}, version = 1, role: "edit" | "view" = "edit") {
+async function show(shared: Record<string, unknown>, props: { deciders?: string[]; decided?: { choice: string; by: string; on: string; note?: string } } = {}, version = 1, role: "edit" | "view" = "edit") {
   store.setBoot({ artifactId: "a1", version, entry: "@art/index.mdx", data: {}, title: "t" } as never);
   store.init({ viewer: { email: ME, role }, shared: shared as never, local: {}, presence: [], theme: "dark" });
   await act(async () => root.render(<Decision id="venue" question="Where do we meet?" options={options} recommended="hall" {...props} />));
@@ -102,4 +102,32 @@ test("view access reads the decision without controls", async () => {
   const text = await show({}, {}, 1, "view");
   expect(text).toContain("read-only");
   expect(button("Decide")).toBeUndefined();
+});
+
+test("a recorded answer shows as decided and says it was recorded; an answer on the page replaces it", async () => {
+  const decided = { choice: "hall", by: DANA, on: "2026-12-18", note: "Said so on the call" };
+  const text = await show({}, { decided });
+  expect(text).toContain("Decided: Town hall");
+  expect(text).toContain("by Dana");
+  expect(text).toContain("18 Dec 2026");
+  expect(text).toContain("recorded by the page's author, not answered here");
+  expect(text).toContain("Said so on the call");
+  expect(container.querySelector("input[type=radio]")).toBeNull();
+  // Answering here starts from the recorded choice and writes a signed answer, with no "replace" prompt.
+  await act(async () => button("Answer here")!.click());
+  expect(container.querySelector<HTMLInputElement>("input[value=hall]")!.checked).toBe(true);
+  await act(async () => button("Decide")!.click());
+  expect(sets().at(-1)?.value).toMatchObject({ choice: "hall" });
+
+  // The page's own answer wins over the record.
+  const answered = await show({ "decide/venue": { choice: "park", by: ME, at: Date.now(), version: 1 } }, { decided });
+  expect(answered).toContain("Decided: park");
+  expect(answered).not.toContain("recorded by");
+});
+
+test("half a recorded answer is no answer; view access reads a whole one without controls", async () => {
+  expect(await show({}, { decided: { choice: "hall", by: DANA, on: "soon" } })).not.toContain("Decided:");
+  const text = await show({}, { decided: { choice: "hall", by: "Dana", on: "2026-12-18" } }, 1, "view");
+  expect(text).toContain("by Dana");
+  expect(button("Answer here")).toBeUndefined();
 });

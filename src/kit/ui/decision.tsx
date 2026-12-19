@@ -16,13 +16,20 @@ export type DecisionProps = {
   /** Only these emails may decide; everyone else sees who it's waiting for. */
   deciders?: string[];
   description?: React.ReactNode;
+  /**
+   * An answer its decider gave somewhere else (in conversation with the agent), written down by the page's author:
+   * the option's value, who decided, and the day (`2026-12-18`). It shows as decided and says it was recorded,
+   * not answered here. An answer on the page replaces it.
+   */
+  decided?: { choice: string; by: string; on: string; note?: string };
   className?: string;
 };
 
 /**
  * A question answered on the page, which remembers the answer: one shared `{ choice, note?, by, at, version }`
  * at `decide/<id>`, stamped by the server. Anyone who can edit may decide or change it (the page asks first),
- * or only `deciders`. Agents read the answer; only people make it.
+ * or only `deciders`. Agents read the answer; only people make it. `decided` writes down an answer given elsewhere,
+ * unsigned and labelled so.
  */
 export function Decision(props: DecisionProps) {
   return (

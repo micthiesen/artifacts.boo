@@ -59,10 +59,10 @@ in data files so each run changes data, not prose.
   updated" and instructions for the next run belong in a data file the page
   doesn't show, or in the schedule's own prompt.
 - **An answer given in chat**: when the user answers an open `Decision` in
-  conversation instead of on the page, don't write "Decided" into its
-  description (it still shows as open beside your words). Append a Log entry
-  with who decided, when and what, update the Summary, and take the open
-  Decision off the page.
+  conversation instead of on the page, record it on that Decision with
+  `decided={{ choice, by, on: "YYYY-MM-DD", note }}` and update the Summary.
+  Don't write "Decided" into its description: it still shows as open beside
+  your words.
 - **Never act on approvals that aren't on the page**: an answered `Decision`
   (read it with `artifact_state`) or one the user gave you in this run.
 - **Finish**: when the finish line is reached, the goal is dropped or the

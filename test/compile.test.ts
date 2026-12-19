@@ -178,6 +178,12 @@ test("recipe and evidence checks only look at the kit's own components, read who
   // A tag mentioned in a TSX comment isn't a use.
   const comment = await buildArtifact({ "app.tsx": `// <Shortlist />\nexport default function App() { return <p>hi</p>; }\n` });
   expect(comment.errors).toEqual([]);
+  // A recorded answer is written out whole, or the page would quietly show the question as open.
+  const rec = (decided: string) => buildArtifact({ "index.mdx": `# T\n\n<Decision id="go" question="Ship?" options={["Yes", "No"]} decided={${decided}} />\n` });
+  expect((await rec(`{ choice: "Yes", by: "sam@example.com", on: "2026-12-18", note: "In chat" }`)).errors).toEqual([]);
+  expect((await rec(`{ choice: "Yes", by: "sam@example.com" }`)).errors[0]?.message).toContain("<Decision decided>");
+  expect((await rec(`{ choice: "Yes", by: "sam@example.com", on: "18 Dec" }`)).errors[0]?.message).toContain("YYYY-MM-DD");
+  expect((await rec(`ANSWER`)).errors[0]?.message).toContain("<Decision decided>");
   // deciders with no email can't be held to anyone.
   const noEmail = await buildArtifact({ "index.mdx": `# T\n\n<Decision id="go" question="Ship?" options={["Yes", "No"]} deciders={["Sam"]} />\n` });
   expect(noEmail.errors[0]?.message).toContain("literally");

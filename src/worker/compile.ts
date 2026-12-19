@@ -585,6 +585,15 @@ async function findingsErrors(files: Record<string, string>, data: Record<string
 function decisionErrors(files: Record<string, string>): CompileError[] {
   const errors: CompileError[] = [];
   for (const attrs of kitTags(files, "Decision")) {
+    // A recorded answer that isn't whole would show the question as open again, with no error anywhere.
+    const rec = attrs.search(/(?<![\w-])decided=/);
+    if (rec >= 0) {
+      const body = attrs.slice(rec);
+      const has = (name: string, value: string) => new RegExp(`\\b${name}\\s*:\\s*(["'\`])${value}\\1`).test(body);
+      if (!/^decided\s*=\s*\{\s*\{/.test(body) || !has("choice", "[^\"'`]+") || !has("by", "[^\"'`]+") || !has("on", "\\d{4}-\\d{2}-\\d{2}")) {
+        errors.push({ path: "", message: `<Decision decided> records an answer given elsewhere and must be written out, like decided={{ choice: "Yes", by: "sam@example.com", on: "2026-12-18" }}: choice is an option's value, by is who decided, on is the day as YYYY-MM-DD (note is optional)` });
+      }
+    }
     const at = attrs.search(/(?<![\w-])deciders=/);
     if (at < 0) continue;
     const list = /^deciders\s*=\s*\{\s*\[\s*((?:(?:"[^"]*"|'[^']*')\s*,?\s*)*)\]\s*\}/.exec(attrs.slice(at));
@@ -818,7 +827,7 @@ function pageProseWarnings(code: Record<string, string>, data: Record<string, Js
   }
   // An answer given in chat and typed into the question: the page then reads decided and open at once.
   if (kitTags(code, "Decision").some((attrs) => /\bdescription=\{?["'`]\s*(?:decided|answered|resolved)\b/i.test(attrs))) {
-    out.push(`A <Decision> whose description says it was decided still shows as open: only its reader can answer it. Ask them to answer on the page, or record the answer in a <Log> entry (who, when, what) and take the open Decision off`);
+    out.push(`A <Decision> whose description says it was decided still shows as open. Record an answer they gave you with decided={{ choice, by, on: "YYYY-MM-DD", note? }}, or ask them to answer on the page`);
   }
   for (const attrs of kitTags(code, "Table")) {
     const file = /\bdata=["']([^"']+)["']/.exec(attrs)?.[1];

@@ -26,7 +26,20 @@ export function joinNames(names: string[]): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-export default function DecisionImpl({ id, question, options, recommended, deciders, description, className }: DecisionProps) {
+/** `decided` as the page wrote it, or null when it isn't a whole record: half of one never shows as an answer. */
+export function recordedAnswer(decided: DecisionProps["decided"]): { choice: string; by: string; on: string; note?: string } | null {
+  if (!decided || typeof decided !== "object") return null;
+  const { choice, by, on, note } = decided;
+  if (typeof choice !== "string" || !choice || typeof by !== "string" || !by.trim() || typeof on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(on)) return null;
+  return { choice, by: by.trim(), on, ...(typeof note === "string" && note.trim() ? { note: note.trim() } : {}) };
+}
+
+/** "18 Dec 2026" for a `2026-12-18` day, the same in every time zone. */
+function dayLabel(on: string): string {
+  return new Date(`${on}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+export default function DecisionImpl({ id, question, options, recommended, deciders, description, decided: recordedProp, className }: DecisionProps) {
   const key = `decide/${id}`;
   const [value, setValue] = useShared<DecisionValue | null>(key, null);
   const viewer = useViewer();
@@ -49,7 +62,9 @@ export default function DecisionImpl({ id, question, options, recommended, decid
   const [confirming, setConfirming] = React.useState(false);
   const [choice, setChoice] = React.useState<string | null>(null);
   const [note, setNote] = React.useState("");
-  const open = !decided || editing;
+  // An answer given elsewhere and written down by the page's author. One made on the page replaces it.
+  const recorded = decided ? null : recordedAnswer(recordedProp);
+  const open = (!decided && !recorded) || editing;
 
   function decide() {
     if (!canDecide || choice === null) return;
@@ -65,7 +80,7 @@ export default function DecisionImpl({ id, question, options, recommended, decid
   function startChange() {
     setConfirming(false);
     setEditing(true);
-    setChoice(decided?.choice ?? null);
+    setChoice(decided?.choice ?? recorded?.choice ?? null);
     // The buttons that had focus are gone; the current answer is where a keyboard picks up.
     requestAnimationFrame(() => {
       const radios = root.current?.querySelector<HTMLInputElement>("input[type=radio]:checked") ?? root.current?.querySelector<HTMLInputElement>("input[type=radio]");
@@ -102,9 +117,9 @@ export default function DecisionImpl({ id, question, options, recommended, decid
           <div className="font-semibold text-balance">{question}</div>
           {description && <div className="mt-0.5 text-sm text-muted-foreground">{description}</div>}
         </div>
-        <Badge tone={decided ? "positive" : "neutral"} role="status">
-          {decided && <Check />}
-          {decided ? (editing ? "Changing" : "Decided") : "Open"}
+        <Badge tone={decided || recorded ? "positive" : "neutral"} role="status">
+          {(decided || recorded) && <Check />}
+          {decided ? (editing ? "Changing" : "Decided") : recorded ? (editing ? "Answering" : "Decided") : "Open"}
         </Badge>
       </div>
 
@@ -149,6 +164,27 @@ export default function DecisionImpl({ id, question, options, recommended, decid
                 Change
               </Button>
             ))}
+        </div>
+      )}
+
+      {recorded && !editing && (
+        <div className="border-t border-border px-5 py-3">
+          <p className="text-[15px] leading-snug break-words">
+            <span className="text-muted-foreground">Decided: </span>
+            <span className="font-semibold">{labelOf(recorded.choice)}</span>
+          </p>
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
+            by {recorded.by.includes("@") ? displayName(recorded.by) : recorded.by}
+            {" · "}
+            <time dateTime={recorded.on}>{dayLabel(recorded.on)}</time>
+            {" · recorded by the page's author, not answered here"}
+          </p>
+          {recorded.note && <p className="mt-1.5 text-[15px] leading-relaxed break-words whitespace-pre-wrap">{recorded.note}</p>}
+          {canDecide && (
+            <Button type="button" size="sm" variant="outline" className="mt-3" data-decision-change="" onClick={startChange}>
+              Answer here
+            </Button>
+          )}
         </div>
       )}
 
@@ -209,7 +245,7 @@ export default function DecisionImpl({ id, question, options, recommended, decid
               />
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" size="sm" onClick={decide} disabled={choice === null}>
-                  <Check /> {editing ? "Change decision" : "Decide"}
+                  <Check /> {editing && decided ? "Change decision" : "Decide"}
                 </Button>
                 {editing && (
                   <Button
