@@ -589,8 +589,12 @@ function decisionErrors(files: Record<string, string>): CompileError[] {
     const rec = attrs.search(/(?<![\w-])decided=/);
     if (rec >= 0) {
       const body = attrs.slice(rec);
-      const has = (name: string, value: string) => new RegExp(`\\b${name}\\s*:\\s*(["'\`])${value}\\1`).test(body);
-      if (!/^decided\s*=\s*\{\s*\{/.test(body) || !has("choice", "[^\"'`]+") || !has("by", "[^\"'`]+") || !has("on", "\\d{4}-\\d{2}-\\d{2}")) {
+      // Each value is one string literal, whatever quotes it has inside ("Don't ship").
+      const text = (name: string) => new RegExp(`\\b${name}\\s*:\\s*(?:"((?:[^"\\\\]|\\\\.)+)"|'((?:[^'\\\\]|\\\\.)+)'|\`([^\`$]+)\`)`).exec(body);
+      const on = text("on");
+      const day = on ? (on[1] ?? on[2] ?? on[3])! : "";
+      const realDay = /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) && new Date(`${day}T00:00:00Z`).toISOString().startsWith(day);
+      if (!/^decided\s*=\s*\{\s*\{/.test(body) || !text("choice") || !text("by") || !realDay) {
         errors.push({ path: "", message: `<Decision decided> records an answer given elsewhere and must be written out, like decided={{ choice: "Yes", by: "sam@example.com", on: "2026-12-18" }}: choice is an option's value, by is who decided, on is the day as YYYY-MM-DD (note is optional)` });
       }
     }

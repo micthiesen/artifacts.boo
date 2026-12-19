@@ -30,7 +30,7 @@ export function joinNames(names: string[]): string {
 export function recordedAnswer(decided: DecisionProps["decided"]): { choice: string; by: string; on: string; note?: string } | null {
   if (!decided || typeof decided !== "object") return null;
   const { choice, by, on, note } = decided;
-  if (typeof choice !== "string" || !choice || typeof by !== "string" || !by.trim() || typeof on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(on)) return null;
+  if (typeof choice !== "string" || !choice || typeof by !== "string" || !by.trim() || typeof on !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(on) || Number.isNaN(Date.parse(`${on}T00:00:00Z`))) return null;
   return { choice, by: by.trim(), on, ...(typeof note === "string" && note.trim() ? { note: note.trim() } : {}) };
 }
 

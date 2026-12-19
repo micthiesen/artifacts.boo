@@ -137,6 +137,10 @@ const jsonPatchOp = {
   },
   required: ["op", "path"],
 };
+/** Operations whose shape applyJsonPatch can read: anything else would fail there as an error of ours, not the caller's. */
+function validPatchOps(ops: unknown): boolean {
+  return Array.isArray(ops) && ops.every((o) => o && typeof o === "object" && typeof (o as Json).op === "string" && typeof (o as Json).path === "string");
+}
 const baseVersion = {
   type: "integer",
   description: "Optional: the version you last read. The write is rejected if the artifact changed since.",
@@ -595,7 +599,7 @@ export const TOOLS: Tool[] = [
     need: "owner",
     run: async (args, ctx) => {
       const patches = args.patches === undefined ? [] : args.patches;
-      if (!Array.isArray(patches) || patches.some((p) => !p || typeof p !== "object" || typeof (p as Json).path !== "string" || !Array.isArray((p as Json).ops))) {
+      if (!Array.isArray(patches) || patches.some((p) => !p || typeof p !== "object" || typeof (p as Json).path !== "string" || !validPatchOps((p as Json).ops))) {
         return { isError: true, text: 'patches is a list of {path, ops}, e.g. [{"path":"data/log.json","ops":[{"op":"add","path":"/-","value":{}}]}].' };
       }
       return writeResult(
@@ -622,11 +626,13 @@ export const TOOLS: Tool[] = [
       additionalProperties: false,
     },
     need: "owner",
-    run: async (args, ctx) =>
-      writeResult(
+    run: async (args, ctx) => {
+      if (!validPatchOps(args.ops)) return { isError: true, text: 'ops is a list of JSON Patch operations, each with op and path, e.g. [{"op":"add","path":"/-","value":{}}].' };
+      return writeResult(
         await ctx.hub.patchData(String(args.id), String(args.path), args.ops as never, args.baseVersion as number | undefined, changeOptions(args, ctx)),
         ctx,
-      ),
+      );
+    },
   },
   {
     name: "artifact_write_files",

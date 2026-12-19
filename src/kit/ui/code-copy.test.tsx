@@ -37,9 +37,11 @@ test("Copy puts the block's text on the clipboard, without its last newline, and
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => void (copied = t) } });
   const button = container.querySelector("button")!;
   expect(button.textContent).toBe("Copy code");
+  const said = () => container.querySelector("[role=status]")?.textContent;
   await act(async () => button.click());
   expect(copied).toBe("bun install\nbun test");
-  expect(button.querySelector("[role=status]")?.textContent).toBe("Copied");
+  expect(button.textContent).toBe("Copied code");
+  expect(said()).toBe("Copied the code");
   // Listen never reads the button, and the block itself is still the pre.
   expect(button.getAttribute("data-speak")).toBe("skip");
   expect(container.querySelector("pre")?.textContent).toBe("bun install\nbun test\n");
@@ -51,5 +53,6 @@ test("a refused copy says so instead of claiming it worked", async () => {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => Promise.reject(new Error("denied")) } });
   const button = container.querySelector("button")!;
   await act(async () => button.click());
-  expect(button.querySelector("[role=status]")?.textContent).toBe("Couldn't copy");
+  expect(button.textContent).toBe("Couldn't copy code");
+  expect(container.querySelector("[role=status]")?.textContent).toBe("Couldn't copy the code");
 });

@@ -19,10 +19,19 @@ async function copyText(text: string): Promise<boolean> {
     area.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px";
     document.body.appendChild(area);
     const back = document.activeElement as HTMLElement | null;
+    // What the reader had selected (a comment's quote in the making) comes back afterwards.
+    const selection = document.getSelection();
+    const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, i) => selection.getRangeAt(i)) : [];
     area.select();
+    // iOS selects nothing in a read-only field without this.
+    area.setSelectionRange(0, text.length);
     const ok = typeof document.execCommand === "function" && document.execCommand("copy");
     area.remove();
     back?.focus({ preventScroll: true });
+    if (selection && ranges.length) {
+      selection.removeAllRanges();
+      for (const r of ranges) selection.addRange(r);
+    }
     if (ok) return true;
   } catch {
     // Fall through to the Clipboard API.
@@ -63,9 +72,13 @@ function PlainPre({ className, ...p }: P<"pre">) {
         data-speak="skip"
         className="absolute top-1.5 right-1.5 h-7 rounded-md border border-border bg-card px-2 text-[12px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:focus-halo active:bg-muted print:hidden"
       >
-        <span role="status">{state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"}</span>
+        {state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"}
         <span className="sr-only"> code</span>
       </button>
+      {/* Said aloud from outside the button: a live region inside one often isn't announced. */}
+      <span role="status" className="sr-only" data-speak="skip">
+        {state === "copied" ? "Copied the code" : state === "failed" ? "Couldn't copy the code" : ""}
+      </span>
     </div>
   );
 }

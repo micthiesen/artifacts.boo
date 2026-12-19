@@ -184,6 +184,8 @@ test("recipe and evidence checks only look at the kit's own components, read who
   expect((await rec(`{ choice: "Yes", by: "sam@example.com" }`)).errors[0]?.message).toContain("<Decision decided>");
   expect((await rec(`{ choice: "Yes", by: "sam@example.com", on: "18 Dec" }`)).errors[0]?.message).toContain("YYYY-MM-DD");
   expect((await rec(`ANSWER`)).errors[0]?.message).toContain("<Decision decided>");
+  expect((await rec(`{ choice: "Don't ship", by: "Sam O'Neil", on: '2026-12-18' }`)).errors).toEqual([]);
+  expect((await rec(`{ choice: "Yes", by: "sam@example.com", on: "2026-13-45" }`)).errors[0]?.message).toContain("YYYY-MM-DD");
   // deciders with no email can't be held to anyone.
   const noEmail = await buildArtifact({ "index.mdx": `# T\n\n<Decision id="go" question="Ship?" options={["Yes", "No"]} deciders={["Sam"]} />\n` });
   expect(noEmail.errors[0]?.message).toContain("literally");
