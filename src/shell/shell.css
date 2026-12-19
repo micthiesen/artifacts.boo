@@ -1189,21 +1189,33 @@ select.input, select.om-select, .profile select {
 @starting-style { .keys-showcmd:not([hidden]) { opacity: 0; } }
 
 /* The key sheet (?): ruled rows in one panel, opening from the middle and reversing if closed early. */
-.keys-help {
+.keys-help, .sheet-dialog {
   width: min(40rem, calc(100vw - 2rem)); max-height: min(44rem, calc(100dvh - 2rem)); padding: 0; overflow: auto;
   border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px); background: var(--popover); color: var(--fg);
   box-shadow: var(--shadow-pop); opacity: 0; scale: .97;
   transition: opacity var(--motion-base) var(--motion-ease), scale var(--motion-base) var(--motion-spring),
     display var(--motion-base) allow-discrete, overlay var(--motion-base) allow-discrete;
 }
-.keys-help[open] { opacity: 1; scale: 1; }
-@starting-style { .keys-help[open] { opacity: 0; scale: .97; } }
-.keys-help::backdrop {
+.keys-help[open], .sheet-dialog[open] { opacity: 1; scale: 1; }
+@starting-style { .keys-help[open], .sheet-dialog[open] { opacity: 0; scale: .97; } }
+.keys-help::backdrop, .sheet-dialog::backdrop {
   background: oklch(0 0 0 / .45); opacity: 0;
   transition: opacity var(--motion-base) var(--motion-ease), display var(--motion-base) allow-discrete, overlay var(--motion-base) allow-discrete;
 }
-.keys-help[open]::backdrop { opacity: 1; }
-@starting-style { .keys-help[open]::backdrop { opacity: 0; } }
+.keys-help[open]::backdrop, .sheet-dialog[open]::backdrop { opacity: 1; }
+@starting-style { .keys-help[open]::backdrop, .sheet-dialog[open]::backdrop { opacity: 0; } }
+/* Make your own: a short dialog in the key sheet's shape. */
+.make-own { width: min(26rem, calc(100vw - 2rem)); padding: 1.25rem; }
+.make-own h2 { margin: 0 0 .5rem; font-family: var(--font-display); font-size: 20px; font-weight: 600; }
+.make-own p { margin: 0 0 .75rem; font-size: 15px; line-height: 1.5; }
+.make-own-about { color: var(--muted-fg); }
+.make-own-where { margin: 0 0 .75rem; padding: 0; border: 0; }
+.make-own-where legend { padding: 0; margin-bottom: .35rem; font-size: 14px; font-weight: 600; }
+.make-own-where label { display: flex; align-items: center; gap: .6rem; min-height: 2.5rem; font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
+.make-own-where input { flex: none; width: 1.1rem; height: 1.1rem; accent-color: var(--primary); }
+.make-own-note { min-height: 1.25rem; color: var(--muted-fg); font-size: 14px; }
+.make-own-note.error { color: var(--danger-fg, var(--fg)); }
+.make-own-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .keys-help-head {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   padding: .9rem 1rem .8rem 1.25rem; border-bottom: 1px solid var(--border); background: var(--popover);

@@ -36,6 +36,8 @@ export type AccountMenuOptions = {
   copyLabel?: string;
   /** Copies this artifact as one Markdown document, for agents without MCP (fetches the URL it returns). */
   markdownUrl?: string;
+  /** On an artifact page: opens "Make your own" (a copy in a workspace of the reader's); given the menu's button to return focus to. */
+  makeOwn?: (opener: HTMLElement) => void;
   /** On an artifact page: pin it to the top of your own list, or unpin it. */
   pin?: { pinned: () => boolean; toggle: () => Promise<void> };
   /** On an artifact page: its id, so opening it reads what the inbox said about it. */
@@ -317,6 +319,13 @@ export function mountAccountMenu(slot: HTMLElement, email: string, options: Acco
         el.textContent = label;
         busy = false;
       }, 1600);
+    });
+  }
+  if (options.makeOwn) {
+    const makeOwn = options.makeOwn;
+    item("Make your own…", () => {
+      setOpen(false);
+      makeOwn(button);
     });
   }
   if (options.print) {

@@ -685,6 +685,8 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     return frameDocument(url.origin, result.meta, result.build, claims.c === true, assets);
   }
 
+  const copy = /^\/api\/a\/([a-z0-9]+)\/copy$/.exec(path);
+  if (copy) return copyApi(request, url, env, hub, viewer, slug, copy[1]!);
   if (path.startsWith("/api/")) return ownerApi(request, url, env, hub, viewer, slug);
 
   const asset = /^\/asset\/([a-z0-9]+)\/(assets\/[A-Za-z0-9_./-]+)$/.exec(path);
@@ -2072,6 +2074,57 @@ async function settingsApi(request: Request, url: URL, env: Env, hub: HubApi, vi
  * - POST /api/a/<id>/upload?name=   add an image (its bytes as the body); the name never replaces a file already there
  * - POST /api/hosts {host, allowed} approve or revoke a live-data host (workspace admins)
  */
+/** Where a person can put a copy: the workspaces they belong to (not ones they have only visited), this one first. */
+async function copyDestinations(env: Env, email: string, here: string): Promise<{ slug: string; name: string; here: boolean }[]> {
+  return (await directory(env).membershipsOf(email))
+    .filter((w) => w.role !== "guest" && !w.suspended)
+    .map((w) => ({ slug: w.slug, name: w.name, here: w.slug === here }))
+    .sort((a, b) => Number(b.here) - Number(a.here) || a.name.localeCompare(b.name));
+}
+
+/**
+ * "Make your own": anyone signed in who can open an artifact copies it into a workspace they belong to, as a
+ * private artifact they own. It takes what they can already read (the Markdown export gives the same files):
+ * the current files, data and uploaded images. Everything people did on the page stays behind: sharing, the
+ * public link, comments, answers and other shared state, history, live-data sources and its place on a site.
+ * - GET  /api/a/<id>/copy          the workspaces it can go to
+ * - POST /api/a/<id>/copy {to}     make the copy there; answers with its address
+ */
+async function copyApi(request: Request, url: URL, env: Env, hub: HubApi, viewer: Viewer, slug: string, id: string): Promise<Response> {
+  if (!viewer.email) return Response.json({ error: "sign in first" }, { status: 401 });
+  const email = viewer.email;
+  if (request.method !== "GET" && request.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+  if (request.method === "POST" && !sameOrigin(request, url)) return Response.json({ error: "bad origin" }, { status: 403 });
+  if (!(await hub.roleFor(id, email))) return Response.json({ error: "This artifact isn't shared with you, or it doesn't exist." }, { status: 403 });
+  const destinations = await copyDestinations(env, email, slug);
+  if (request.method === "GET") return Response.json({ workspaces: destinations, create: `${apexOrigin(env)}/workspaces` });
+
+  const to = String((await jsonBody(request)).to ?? "");
+  if (!destinations.some((w) => w.slug === to)) return Response.json({ error: "Choose a workspace you belong to." }, { status: 400 });
+  const target = to === slug ? hub : workspaceHub(env, to);
+  try {
+    // The directory's list can lag a removal: the workspace itself has the last word on who belongs.
+    if (!(await target.access(email)).member) return Response.json({ error: "You're no longer a member of that workspace." }, { status: 403 });
+    const meta = await hub.meta(id);
+    if (!meta) return Response.json({ error: "not found" }, { status: 404 });
+    const made = await target.create({ title: meta.title, description: meta.description, files: await hub.files(id), owner: email, actor: email });
+    if (!made.ok) return Response.json({ error: `The copy didn't save: ${made.errors.map((e) => e.message).join("; ").slice(0, 400)}` }, { status: 400 });
+    try {
+      for (const a of await hub.assets(id)) {
+        const file = await hub.asset(id, a.path);
+        if (file) await target.putAsset(made.id, a.path, file.contentType, new Uint8Array(file.data));
+      }
+    } catch (err) {
+      // Half a copy (a page whose images are missing) is worse than none.
+      await target.delete(made.id);
+      throw err;
+    }
+    return Response.json({ id: made.id, workspace: to, url: `${workspaceOrigin(env, to)}/a/${made.id}` });
+  } catch (err) {
+    return await failure(err, env, request);
+  }
+}
+
 async function ownerApi(request: Request, url: URL, env: Env, hub: HubApi, viewer: Viewer, slug: string): Promise<Response> {
   if (!viewer.email) return Response.json({ error: "sign in first" }, { status: 401 });
   if (request.method !== "GET" && !sameOrigin(request, url)) return Response.json({ error: "bad origin" }, { status: 403 });

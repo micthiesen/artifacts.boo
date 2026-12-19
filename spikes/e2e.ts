@@ -183,6 +183,15 @@ check("owner action runs tool", viaUi.ok === true, viaUi);
 check("owner API refuses non-owner", (await fetch(`${origin}/api/a/${id}`, { headers: { Cookie: stranger } })).status === 403);
 check("owner tools are whitelisted", (await ownerPost(`/api/a/${id}/artifact_write_files`, { files: {} })).status === 400);
 
+// Make your own: a copy in the reader's workspace, with the uploaded image and none of the sharing.
+const places = await (await fetch(`${origin}/api/a/${id}/copy`, { headers: { Cookie: cookie } })).json() as any;
+check("copy lists the reader's workspaces", places.workspaces?.some((w: any) => w.slug === slug && w.here), places);
+const copied = await (await ownerPost(`/api/a/${id}/copy`, { to: slug })).json() as any;
+const copyMeta = copied.id ? ((await (await fetch(`${origin}/api/a/${copied.id}`, { headers: { Cookie: cookie } })).json()) as any) : null;
+check("copy is a private artifact of the reader's with the image", copied.url === `${origin}/a/${copied.id}` && copyMeta?.meta?.public === false && copyMeta?.meta?.shares?.length === 0 && copyMeta?.assets?.some((a: any) => a.path === "assets/dot.png"), copied);
+check("copy refuses someone the page isn't shared with", (await fetch(`${origin}/api/a/${id}/copy`, { method: "POST", headers: { Cookie: stranger, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify({ to: slug }) })).status === 403);
+if (copied.id) await call("artifact_delete", { id: copied.id });
+
 // Operator export and backups.
 const page = await operator(`/workspaces/${slug}/export?table=artifacts&after=0`);
 check("operator export", page.rows?.some((a: any) => a.id === id), page);

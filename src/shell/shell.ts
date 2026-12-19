@@ -13,6 +13,7 @@ import type {
   WatchLevel,
 } from "../shared/protocol.ts";
 import { mountAccountMenu } from "./account.ts";
+import { openMakeOwn } from "./make-own.ts";
 import { createListen, listenSupported, type Listen } from "./listen.ts";
 import { initOwnerMenu } from "./owner-menu.ts";
 import { createDrawer } from "./threads.ts";
@@ -75,6 +76,7 @@ if (meSlot && boot.viewer.email) {
     seen: boot.artifactId,
     print: printArtifact,
     markdownUrl: `/a/${boot.artifactId}.md`,
+    makeOwn: (opener: HTMLElement) => openMakeOwn(boot.artifactId, opener),
     watch: { level: boot.watch ?? "participating", set: setWatch },
     onSounds: (on: boolean) => post({ t: "sounds", on }),
     ...(pin ? { pin } : {}),

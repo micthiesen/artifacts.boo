@@ -83,6 +83,18 @@ read-only, without signing in) can expire; once it has, it is the same as off,
 and open pages that only had the link lose their connection. An agent acts as the person whose token
 or OAuth grant it uses, with that person's access.
 
+Anyone signed in who can open an artifact can make their own copy of it
+("Make your own" in the account menu), in a workspace they belong to. It
+takes the page's current files, data and images, which a reader can already
+read in full (the Markdown export gives the same), and becomes a private
+artifact they own, counted against the destination's plan. Nothing people
+did on the original goes along: sharing, the public link, comments, answers
+and other shared state, history, live-data sources and its place on a site.
+The Worker reads from the source workspace and creates in the destination
+as the same verified person; workspaces still never call each other. There
+is no per-artifact switch to forbid it, because view access already gives
+the whole content.
+
 ## Sign-in
 
 People sign in once on the apex with an emailed one-time code; workspaces
