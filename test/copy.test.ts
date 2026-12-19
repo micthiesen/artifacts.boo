@@ -124,3 +124,22 @@ test("a copy the destination's plan refuses says why and leaves nothing behind",
   expect(res.json.error).toMatch(/20 artifacts|limit|plan/i);
   expect(beta.list(READER)).toHaveLength(20);
 });
+
+test("a copy whose images can't be stored is removed, and a workspace being restored takes none", async () => {
+  const id = await source();
+  const put = beta.putAsset.bind(beta);
+  beta.putAsset = () => {
+    throw new Error("storage failed");
+  };
+  const res = await copy(id, READER, { to: "beta" });
+  expect(res.status).toBeGreaterThanOrEqual(400);
+  expect(beta.list(READER)).toEqual([]);
+  beta.putAsset = put;
+
+  const access = beta.access.bind(beta);
+  beta.access = async (...args: Parameters<typeof access>) => ({ ...(await access(...args)), offline: true });
+  const offline = await copy(id, READER, { to: "beta" });
+  expect(offline.status).toBe(503);
+  expect(offline.json.error).toContain("being restored");
+  expect(beta.list(READER)).toEqual([]);
+});

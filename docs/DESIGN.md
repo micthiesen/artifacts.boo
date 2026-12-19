@@ -85,8 +85,9 @@ or OAuth grant it uses, with that person's access.
 
 Anyone signed in who can open an artifact can make their own copy of it
 ("Make your own" in the account menu), in a workspace they belong to. It
-takes the page's current files, data and images, which a reader can already
-read in full (the Markdown export gives the same), and becomes a private
+takes the page's current files, data and images, all of which view access
+already gives (the files and data through the Markdown export, the images
+through the page itself), and becomes a private
 artifact they own, counted against the destination's plan. Nothing people
 did on the original goes along: sharing, the public link, comments, answers
 and other shared state, history, live-data sources and its place on a site.

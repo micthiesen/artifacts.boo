@@ -2084,8 +2084,8 @@ async function copyDestinations(env: Env, email: string, here: string): Promise<
 
 /**
  * "Make your own": anyone signed in who can open an artifact copies it into a workspace they belong to, as a
- * private artifact they own. It takes what they can already read (the Markdown export gives the same files):
- * the current files, data and uploaded images. Everything people did on the page stays behind: sharing, the
+ * private artifact they own. It takes what view access already gives them (the files and data through the Markdown
+ * export, the images through the page): the current files, data and uploaded images. Everything people did on the page stays behind: sharing, the
  * public link, comments, answers and other shared state, history, live-data sources and its place on a site.
  * - GET  /api/a/<id>/copy          the workspaces it can go to
  * - POST /api/a/<id>/copy {to}     make the copy there; answers with its address
@@ -2104,7 +2104,10 @@ async function copyApi(request: Request, url: URL, env: Env, hub: HubApi, viewer
   const target = to === slug ? hub : workspaceHub(env, to);
   try {
     // The directory's list can lag a removal: the workspace itself has the last word on who belongs.
-    if (!(await target.access(email)).member) return Response.json({ error: "You're no longer a member of that workspace." }, { status: 403 });
+    const there = await target.access(email);
+    if (!there.member) return Response.json({ error: "You're no longer a member of that workspace." }, { status: 403 });
+    // Being restored or imported: what's written now would be replaced with the rest.
+    if (there.offline) return Response.json({ error: "That workspace is being restored. Try again in a few minutes." }, { status: 503 });
     const meta = await hub.meta(id);
     if (!meta) return Response.json({ error: "not found" }, { status: 404 });
     const made = await target.create({ title: meta.title, description: meta.description, files: await hub.files(id), owner: email, actor: email });
@@ -2115,8 +2118,8 @@ async function copyApi(request: Request, url: URL, env: Env, hub: HubApi, viewer
         if (file) await target.putAsset(made.id, a.path, file.contentType, new Uint8Array(file.data));
       }
     } catch (err) {
-      // Half a copy (a page whose images are missing) is worse than none.
-      await target.delete(made.id);
+      // Half a copy (a page whose images are missing) is worse than none. The first failure is the one to report.
+      await Promise.resolve(target.delete(made.id)).catch(() => {});
       throw err;
     }
     return Response.json({ id: made.id, workspace: to, url: `${workspaceOrigin(env, to)}/a/${made.id}` });

@@ -326,6 +326,8 @@ h1 { font-size: 1.85rem; line-height: 1.15; margin: 0 0 .5rem; }
 /* Owner menu: "Manage" button in the bar and its side panel. */
 .button.secondary { background: var(--secondary); color: var(--fg); border: 1px solid var(--border); box-shadow: none; }
 .button.secondary::after { background: oklch(1 0 0 / 0.06); }
+/* Its own rule: `box-shadow: none` above would otherwise take the focus ring away. */
+.button.secondary:focus-visible { box-shadow: var(--halo); }
 .button:disabled { opacity: .55; cursor: default; }
 .button:disabled::after { opacity: 0; }
 .om-backdrop { position: fixed; inset: 0; z-index: 40; background: oklch(0.08 0.015 262 / 0.6); }
@@ -1214,7 +1216,7 @@ select.input, select.om-select, .profile select {
 .make-own-where label { display: flex; align-items: center; gap: .6rem; min-height: 2.5rem; font-size: 15px; cursor: pointer; overflow-wrap: anywhere; }
 .make-own-where input { flex: none; width: 1.1rem; height: 1.1rem; accent-color: var(--primary); }
 .make-own-note { min-height: 1.25rem; color: var(--muted-fg); font-size: 14px; }
-.make-own-note.error { color: var(--danger-fg, var(--fg)); }
+.make-own-note.error { color: var(--negative); }
 .make-own-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .keys-help-head {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
