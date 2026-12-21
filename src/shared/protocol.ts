@@ -22,6 +22,8 @@ export type FrameMessage =
   | { t: "error"; message: string; stack?: string }
   /** Render check only: something a reader would trip over that isn't an error (labels that crowd). */
   | { t: "warning"; message: string }
+  /** Render check only: this scene (by title) couldn't start WebGL, so nothing is known about it. */
+  | { t: "undrawn"; scene: string }
   | { t: "open"; url: string }
   /** The viewer chose "Comment" on a selection or element. */
   | { t: "comment:new"; anchor: Anchor }

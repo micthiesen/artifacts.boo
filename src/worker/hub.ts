@@ -1913,8 +1913,9 @@ export class Workspace extends DurableObject {
       return null;
     }
     // Browser Run itself failing makes every check skip quietly; that's worth an email (once an hour, for everyone).
-    if (result.check.status === "skipped" && /^browser /.test(result.check.reason)) {
-      void this.ops({ kind: "render_check_skipped", message: `A render check was skipped: ${result.check.reason}`, detail: { artifactId: id, version }, alert: "render_check_unavailable" });
+    // Lab sessions, which draw scenes, are experimental at Cloudflare, so their going away has to be noticed too.
+    if ((result.check.status === "skipped" || result.check.status === "unverified") && /^browser /.test(result.check.reason)) {
+      void this.ops({ kind: "render_check_skipped", message: `A render check was ${result.check.status}: ${result.check.reason}`, detail: { artifactId: id, version }, alert: "render_check_unavailable" });
     }
     this.sql.exec(
       `INSERT INTO checks (artifact_id, version, origin, status, result, screenshot, at) VALUES (?, ?, ?, 'done', ?, ?, ?)

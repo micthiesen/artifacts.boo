@@ -2,6 +2,7 @@
 // workspaces, notification settings, the operator console); every workspace is
 // served at its own subdomain, backed by its own Durable Object, and is its own
 // OAuth authorization server and MCP resource.
+import type { BrowserRunBinding } from "./browser.ts";
 import { soundsCookieScope } from "../shared/sound.ts";
 import { OAuthProvider, AuthorizationError, CimdFetchError, getOAuthApi, type OAuthHelpers, type OAuthProviderOptions } from "@cloudflare/workers-oauth-provider";
 import { ASSET_MAX_BYTES, handleMcp, runOwnerTool, type Ctx } from "./mcp.ts";
@@ -81,7 +82,7 @@ export type Env = {
   EMAIL?: SendEmail;
   BACKUPS?: R2Bucket;
   /** Cloudflare Browser Run, used for render checks after writes. */
-  BROWSER?: { quickAction(action: "snapshot", options: Record<string, unknown>): Promise<Response> };
+  BROWSER?: BrowserRunBinding;
   SESSION_SECRET: string;
   LOGIN_SECRET: string;
   /** Signs remembered OAuth consent. */

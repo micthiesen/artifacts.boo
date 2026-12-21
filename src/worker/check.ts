@@ -1,28 +1,26 @@
 // Render check: Cloudflare Browser Run loads the artifact's frame top-level in
-// headless Chrome (check mode). One snapshot call returns the page HTML, from
-// which we read the runtime's result, and a screenshot for the agent. Runs after
-// writes so agents see runtime errors and layout in the tool result instead of in
-// a viewer's browser.
+// headless Chrome (check mode, browser.ts), and we read the runtime's result from
+// the page and take a screenshot for the agent. Runs after writes so agents see
+// runtime errors and layout in the tool result instead of in a viewer's browser.
+import { lookAtFrame, type BrowserRunBinding } from "./browser.ts";
 import { signToken } from "./session.ts";
 
 /**
- * What the check looks for changes now and then (labels that crowd came in 2); a stored result from an older
- * one isn't reused for the same version, as it never looked.
+ * What the check looks for changes now and then (labels that crowd came in 2; 3 looks at scenes where there is
+ * WebGL, which 2 had stopped doing); a stored result from an older one isn't reused for the same version.
  */
-export const CHECK_LOGIC = 2;
+export const CHECK_LOGIC = 3;
 
 export type RenderCheck =
   | { status: "ok"; ms: number; textLength: number; warnings?: string[]; logic?: number }
   | { status: "errors"; ms: number; errors: string[]; warnings?: string[]; logic?: number }
+  /** Rendered without errors, but these scenes (by title) weren't drawn, so nothing is known about them. */
+  | { status: "unverified"; ms: number; scenes: string[]; reason: string; warnings?: string[]; logic?: number }
   | { status: "skipped"; reason: string }
   | { status: "queued"; inSeconds: number };
 
 /** A check plus the JPEG screenshot (base64) when Browser Run returned one. */
 export type CheckOutcome = { check: RenderCheck; screenshot?: string };
-
-type BrowserRunBinding = {
-  quickAction(action: "snapshot", options: Record<string, unknown>): Promise<Response>;
-};
 
 export type CheckEnv = { BROWSER?: BrowserRunBinding; SESSION_SECRET: string };
 
@@ -59,47 +57,30 @@ export async function renderCheck(
   view?: CheckView,
 ): Promise<CheckOutcome | { rateLimited: true }> {
   if (!env.BROWSER) return { check: { status: "skipped", reason: "no browser binding" } };
-  // Single use: the frame spends it when it loads, so a copy that leaks (say, printed by the page) is already dead.
-  const token = await signToken(env.SESSION_SECRET, "frame", 120, { id, w: workspace, c: true, j: crypto.randomUUID() });
   // A query parameter, not a #fragment: Browser Run doesn't keep fragments.
   const section =
     (view?.section ? `&section=${encodeURIComponent(view.section)}` : "") +
     (view?.scene || view?.step ? `&scene=${encodeURIComponent(view.scene ?? "1")}` : "") +
     (view?.step ? `&step=${view.step}` : "");
-  const url = `${origin}/frame/${id}?v=${version}&check=1&t=${encodeURIComponent(token)}${section}`;
+  const url = async () => {
+    // Single use: the frame spends it when it loads, so a copy that leaks (say, printed by the page) is already dead.
+    const token = await signToken(env.SESSION_SECRET, "frame", 120, { id, w: workspace, c: true, j: crypto.randomUUID() });
+    return `${origin}/frame/${id}?v=${version}&check=1&t=${encodeURIComponent(token)}${section}`;
+  };
   const started = Date.now();
   const viewport = view?.phone ? PHONE_VIEWPORT : SCREENSHOT_VIEWPORT;
   // A clip past the end of a short page shows the page's background there.
   const clip = view?.screens ? { captureBeyondViewport: true, clip: { x: 0, y: 0, width: viewport.width, height: viewport.height * view.screens } } : {};
-  let res: Response;
-  try {
-    res = await env.BROWSER.quickAction("snapshot", {
-      url,
-      formats: ["content", "screenshot"],
-      // Whole pages can be very tall: lower quality keeps the image a sensible size (Chrome caps the height).
-      screenshotOptions: { type: "jpeg", quality: view?.fullPage ? 45 : 60, ...(view?.fullPage ? { fullPage: true } : clip) },
-      waitForSelector: { selector: "#art-check", timeout: 15000 },
-      // Browser Run doesn't reliably honour waitForSelector, and the result
-      // element appears ~600 ms after first render, so also wait for the network
-      // to settle and then a fixed delay.
-      gotoOptions: { waitUntil: "networkidle0", timeout: 20000 },
-      waitForTimeout: 1500,
-      viewport,
-      cacheTTL: 0,
-    });
-  } catch (err) {
-    return { check: { status: "skipped", reason: `browser unavailable: ${(err as Error).message}` } };
-  }
+  const look = await lookAtFrame(env.BROWSER, url, {
+    viewport,
+    // Whole pages can be very tall: lower quality keeps the image a sensible size (Chrome caps the height).
+    screenshotOptions: { type: "jpeg", quality: view?.fullPage ? 45 : 60, ...(view?.fullPage ? { fullPage: true } : clip) },
+  });
   const ms = Date.now() - started;
-  const body = (await res.json().catch(() => null)) as
-    | { success: true; result: { content?: string; screenshot?: string } }
-    | { success: false; errors?: { message?: string }[] }
-    | null;
-  if (res.status === 429) return { rateLimited: true };
-  if (!res.ok || !body || !body.success) {
-    const reason = (body && !body.success && body.errors?.[0]?.message) || `HTTP ${res.status}`;
-    if (/rate limit/i.test(reason)) return { rateLimited: true };
-    if (/waiting for selector|timeout/i.test(reason)) {
+  if ("rateLimited" in look) return look;
+  if ("failed" in look) {
+    if (look.unavailable) return { check: { status: "skipped", reason: `browser unavailable: ${look.failed}` } };
+    if (/waiting for selector|timeout/i.test(look.failed)) {
       return {
         check: {
           status: "errors",
@@ -108,19 +89,11 @@ export async function renderCheck(
         },
       };
     }
-    return { check: { status: "skipped", reason: `browser check failed: ${reason}` } };
+    return { check: { status: "skipped", reason: `browser check failed: ${look.failed}` } };
   }
-  const screenshot = body.result.screenshot;
-  const html = body.result.content ?? "";
-  const raw = /<pre id="art-check"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1];
-  let parsed: { status?: string; errors?: string[]; warnings?: string[]; textLength?: number } | null = null;
-  try {
-    parsed = raw ? JSON.parse(decodeEntities(raw)) : null;
-  } catch {
-    parsed = null;
-  }
-  if (!parsed) {
-    const shown = html
+  const { result, screenshot, undrawn } = look;
+  if (!result) {
+    const shown = look.content
       .replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, "")
       .replace(/<[^>]+>/g, " ")
       .replace(/\s+/g, " ")
@@ -129,22 +102,23 @@ export async function renderCheck(
     // No result means the page isn't (or is no longer) the artifact, say it navigated away: no screenshot of it.
     return { check: { status: "skipped", reason: `no render result; the page showed: ${shown || "(nothing)"}` } };
   }
-  const errors = Array.isArray(parsed.errors) ? parsed.errors.map(String) : [];
-  const warnings = Array.isArray(parsed.warnings) && parsed.warnings.length ? { warnings: parsed.warnings.map(String) } : {};
-  if (parsed.status === "error" || errors.length) {
-    return { check: { status: "errors", ms, errors: errors.length ? errors : ["The artifact failed to render."], ...warnings, logic: CHECK_LOGIC }, screenshot };
+  const errors = Array.isArray(result.errors) ? result.errors.map(String) : [];
+  const said = Array.isArray(result.warnings) ? result.warnings.map(String) : [];
+  const warned = (all: string[]) => (all.length ? { warnings: all } : {});
+  // The page itself rendered (the first look), so what never finished in the second is drawing its scenes.
+  // Any other timeout may be the lab's own (starting a browser, loading, the picture).
+  const neverDrew = /waiting for selector/i.test(look.labFailed ?? "");
+  if (neverDrew) errors.push("The page's 3D scenes did not finish drawing within 15 s (a loop in build() that never ends, or far too much geometry?).");
+  const reason = !look.labFailed ? "WebGL didn't start" : look.labFailed === "rate-limited" ? "the one that can is busy" : `browser lab session: ${look.labFailed}`;
+  if (result.status === "error" || errors.length) {
+    const missed = undrawn.length && !neverDrew ? [`Not verified: ${nameScenes(undrawn)} (${reason})`] : [];
+    return { check: { status: "errors", ms, errors: errors.length ? errors : ["The artifact failed to render."], ...warned([...said, ...missed]), logic: CHECK_LOGIC }, screenshot };
   }
-  return { check: { status: "ok", ms, textLength: Number(parsed.textLength ?? 0), ...warnings, logic: CHECK_LOGIC }, screenshot };
+  if (undrawn.length) return { check: { status: "unverified", ms, scenes: undrawn, reason, ...warned(said), logic: CHECK_LOGIC }, screenshot };
+  return { check: { status: "ok", ms, textLength: Number(result.textLength ?? 0), ...warned(said), logic: CHECK_LOGIC }, screenshot };
 }
 
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
+const nameScenes = (titles: string[]) => `${titles.length === 1 ? "scene" : "scenes"} ${titles.map((t) => `"${t}"`).join(", ")}`;
 
 /** Warnings from the save and from the render check, in one list, as write results and artifact_check print them. */
 export function describeWarnings(...lists: (readonly string[] | undefined)[]): string {
@@ -160,6 +134,8 @@ export function describeCheck(check: RenderCheck): string {
         : "Render check: rendered without errors.";
     case "errors":
       return `Render check FAILED (the version is saved; fix it with artifact_edit):\n${check.errors.map((e) => `- ${e}`).join("\n")}`;
+    case "unverified":
+      return `Render check: rendered without errors, but NOT VERIFIED: ${nameScenes(check.scenes)}. The headless browser couldn't draw 3D (${check.reason}), so the screenshot has a notice in its place; readers' browsers draw it. That is the check's limit, not a mistake it found, so don't change the scene because of it. Run artifact_check again later; if it keeps happening on a page with many scenes, use fewer.`;
     case "skipped":
       return `Render check skipped (${check.reason}). Run artifact_check later.`;
     case "queued":

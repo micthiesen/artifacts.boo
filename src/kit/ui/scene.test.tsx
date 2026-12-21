@@ -28,7 +28,7 @@ async function mount(node: React.ReactNode) {
   return { el, root };
 }
 
-const posted: { t: string; message?: string }[] = [];
+const posted: { t: string; message?: string; scene?: string }[] = [];
 store.setTransport((m) => posted.push(m as never));
 // three.js logs when it can't get a context; that is the case under test.
 console.error = () => {};
@@ -80,7 +80,7 @@ test("a render check waits for a scene, and is let go once it can't draw or goes
   await settle();
   expect(checkHeld()).toBe(false);
   // In a check, no WebGL means nothing was looked at: that is said, not passed over.
-  expect(posted.map((m) => m.message)).toEqual([`Scene "A": WebGL didn't start in the render check, so the scene wasn't drawn or checked. Keep to a few scenes a page; with only a few, run artifact_check again`]);
+  expect(posted).toEqual([{ t: "undrawn", scene: "A" }]);
   // One that never gets as far as drawing (its chunk still loading when the page goes) doesn't hold the check forever.
   const second = await mount(<Scene title="C" description="D" build={() => {}} />);
   await React.act(async () => second.root.unmount());

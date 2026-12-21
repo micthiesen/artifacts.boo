@@ -304,7 +304,7 @@ async function writeResult(r: Awaited<ReturnType<Workspace["create"]>>, ctx: Ctx
   const [{ check, screenshot }, site] = await Promise.all([checkAndRecord(ctx, r.id), ctx.hub.siteState(r.id)]);
   const out = { ...r, url: url(origin, r.id), renderCheck: check, ...(site ? { site: siteInfo(site, r.version) } : {}) };
   const shot = withScreenshot && screenshot;
-  // Only once the stored check ran: when it was queued or skipped, the browser or today's checks are short already.
+  // Only once the stored check ran whole: when it was queued, skipped or unverified, the browser or today's checks are short already.
   const phoneRun = withScreenshot && (check.status === "ok" || check.status === "errors") ? await ctx.hub.runRenderCheck(r.id, origin, true, CREATE_PHONE_VIEW) : undefined;
   const phone = phoneRun?.screenshot;
   const phoneMissing = phoneRun && !phone ? ` (no phone screenshot: ${phoneRun.check.status === "skipped" ? phoneRun.check.reason : describeCheck(phoneRun.check)})` : "";

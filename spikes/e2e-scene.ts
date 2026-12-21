@@ -23,7 +23,7 @@ try {
   const created = await call("artifact_create", { title: "Scene labels", files });
   const id = created.structuredContent?.id as string;
   const said = text(created);
-  check("the save passes the render check", said.includes("rendered without errors"), said);
+  check("the save passes the render check, with its scenes drawn", said.includes("rendered without errors") && !said.includes("NOT VERIFIED"), said);
   check("it warns that step 2's labels crowd, naming both", /step 2, on a phone \(390 px\)[^\n]*"IN" and "Tape here" point to places \d+ px apart/.test(said), said);
   check("the two fittings 4 units apart draw no warning", !said.includes("Two fittings"), said);
 

@@ -620,8 +620,9 @@ export default function SceneImpl({ title, describedBy, build, deps, view, heigh
       renderer = new THREE.WebGLRenderer({ canvas: el, antialias: true, alpha: true });
     } catch {
       setFailure("webgl");
-      // On a reader's device that is the device's limit. In the render check it means nothing was looked at.
-      if (judged) post({ t: "error", message: `Scene "${latest.current.title}": WebGL didn't start in the render check, so the scene wasn't drawn or checked. Keep to a few scenes a page; with only a few, run artifact_check again` });
+      // On a reader's device that is the device's limit. In the render check it means nothing was looked at, which
+      // is the check's limit and no fault of the scene: the Worker looks again where there is WebGL (browser.ts).
+      if (judged) post({ t: "undrawn", scene: latest.current.title });
       latest.current.onSettled();
       return;
     }

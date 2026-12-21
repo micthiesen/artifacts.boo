@@ -254,6 +254,7 @@ export async function boot(options: BootOptions = {}): Promise<void> {
     // Warnings are for the agent that saved the page, so they go to the render check and nowhere else.
     // A scene built again (new deps) says the same thing again: once is enough.
     if (m.t === "warning") return void (check && !checkWarnings.includes(m.message) && checkWarnings.push(m.message));
+    if (m.t === "undrawn") return void (check && !checkUndrawn.includes(m.scene) && checkUndrawn.push(m.scene));
     if (!check) return parent.postMessage(m, "*");
     if (m.t === "error") checkErrors.push(m.message);
   };
@@ -531,6 +532,7 @@ window.addEventListener("afterprint", () => {
 });
 
 const checkWarnings: string[] = [];
+const checkUndrawn: string[] = [];
 
 /** Publishes the render-check result as `<pre id="art-check">` JSON for the headless reader. */
 function emitCheck(status: "rendered" | "error", errors: string[], rootEl: HTMLElement) {
@@ -539,7 +541,7 @@ function emitCheck(status: "rendered" | "error", errors: string[], rootEl: HTMLE
   el.id = "art-check";
   // Kept inside the viewport (1px, transparent): the scraper skips off-screen elements.
   el.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;margin:0;overflow:hidden;opacity:0;pointer-events:none";
-  el.textContent = JSON.stringify({ status, errors, warnings: checkWarnings, textLength: rootEl.textContent?.trim().length ?? 0 });
+  el.textContent = JSON.stringify({ status, errors, warnings: checkWarnings, undrawn: checkUndrawn, textLength: rootEl.textContent?.trim().length ?? 0 });
   document.body.appendChild(el);
 }
 

@@ -3,6 +3,7 @@
 // see of shared state, the static copy of a published page (captured in a
 // headless browser, then cut down to plain article HTML), and the feed and
 // sitemap. The workspace (hub.ts) stores what is published; index.ts routes it.
+import { lookAtFrame } from "./browser.ts";
 import { signToken } from "./session.ts";
 import { SCREENSHOT_VIEWPORT, type CheckEnv } from "./check.ts";
 import { ARTICLE_ID_PREFIX, type JsonValue, type SiteKind } from "../shared/protocol.ts";
@@ -106,34 +107,15 @@ export type Capture = { content: string; screenshot?: string } | { rateLimited: 
  */
 export async function captureSite(env: CheckEnv, origin: string, id: string, version: number, workspace: string): Promise<Capture> {
   if (!env.BROWSER) return { failed: "no browser binding" };
-  const token = await signToken(env.SESSION_SECRET, "frame", 120, { id, w: workspace, c: true, s: true, j: crypto.randomUUID() });
-  let res: Response;
-  try {
-    res = await env.BROWSER.quickAction("snapshot", {
-      url: `${origin}/frame/${id}?v=${version}&check=1&t=${encodeURIComponent(token)}`,
-      formats: ["content", "screenshot"],
-      screenshotOptions: { type: "jpeg", quality: 60 },
-      waitForSelector: { selector: "#art-check", timeout: 15000 },
-      gotoOptions: { waitUntil: "networkidle0", timeout: 20000 },
-      waitForTimeout: 1500,
-      viewport: SCREENSHOT_VIEWPORT,
-      cacheTTL: 0,
-    });
-  } catch (err) {
-    return { failed: `browser unavailable: ${(err as Error).message}` };
-  }
-  const body = (await res.json().catch(() => null)) as
-    | { success: true; result: { content?: string; screenshot?: string } }
-    | { success: false; errors?: { message?: string }[] }
-    | null;
-  if (res.status === 429) return { rateLimited: true };
-  if (!res.ok || !body || !body.success) {
-    const reason = (body && !body.success && body.errors?.[0]?.message) || `HTTP ${res.status}`;
-    return /rate limit/i.test(reason) ? { rateLimited: true } : { failed: `browser capture failed: ${reason}` };
-  }
-  const content = body.result.content ?? "";
-  if (!/<pre id="art-check"/.test(content)) return { failed: "the page didn't finish rendering" };
-  return { content, screenshot: body.result.screenshot };
+  const url = async () => {
+    const token = await signToken(env.SESSION_SECRET, "frame", 120, { id, w: workspace, c: true, s: true, j: crypto.randomUUID() });
+    return `${origin}/frame/${id}?v=${version}&check=1&t=${encodeURIComponent(token)}`;
+  };
+  const look = await lookAtFrame(env.BROWSER, url, { viewport: SCREENSHOT_VIEWPORT, screenshotOptions: { type: "jpeg", quality: 60 } });
+  if ("rateLimited" in look) return look;
+  if ("failed" in look) return { failed: `${look.unavailable ? "browser unavailable" : "browser capture failed"}: ${look.failed}` };
+  // Scenes nobody could draw don't hold up publishing: the article keeps their title and description.
+  return look.result ? { content: look.content, screenshot: look.screenshot } : { failed: "the page didn't finish rendering" };
 }
 
 /**
