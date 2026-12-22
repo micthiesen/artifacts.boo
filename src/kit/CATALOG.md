@@ -86,7 +86,7 @@ Recipes (one data file, drawn in a fixed order and checked on save; read the top
 Sources and freshness
 - `Sources({data?: "sources.json", title?: "Sources", open?: true})`: the numbered list a page rests on, from `[{id, title, url?, checked?: "2026-10-25", kind?: "primary"|"official"|"provider"|"report"|"forum"|"owner", note?}]`. Each row shows its link, kind and "Checked 3 days ago". `open={false}` starts a long list closed. Use it instead of hand-built source lists; the save check refuses a malformed file.
 - `Cite({id, data?: "sources.json"})`: a superscript `[n]` after the sentence it supports, linking to that source's row; an id the file doesn't have is refused on save.
-- `AsOf({checked: "2026-10-25", next?: "2026-11-25", scope?: "prices"})`: an inline stamp, "Checked 3 days ago · prices"; past `next` it says "Due for a recheck". Use it instead of "Checked on <date>" in prose.
+- `AsOf({checked: "2026-10-25", next?: "2026-11-25", scope?: "prices"})`: an inline stamp, "Checked 3 days ago · prices"; past `next` it says "Due for a recheck". Use it instead of "Checked on <date>" in prose. Put `next` on a page someone should recheck: the workspace lists it as due from that day. `AsOf({data: "prices.json", scope?})` instead stamps a file `artifact_source` keeps updated: when it last arrived, with a warning once it stops.
 - `Claim({status: "verified"|"reported"|"inferred"|"unknown", note?})`, optionally wrapping text: how sure a statement is, with an icon and a word.
 
 Hubs and records

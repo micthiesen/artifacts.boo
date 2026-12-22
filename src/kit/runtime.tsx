@@ -8,7 +8,7 @@ import { checkHeld, shotProblem } from "./check.ts";
 import { ErrorBoundary, ErrorPanel } from "./ui/error.tsx";
 import { TooltipProvider } from "./ui/controls.tsx";
 import { Page } from "./ui/layout.tsx";
-import { LinkedFrom } from "./ui/page-extras.tsx";
+import { LinkedFrom, LiveData } from "./ui/page-extras.tsx";
 import { focusThread, installAnnotations, markChanged, setThreads } from "./annotate.ts";
 import { preparePrint } from "./print.ts";
 import { collectSpeech, markSpeaking, markWord, speakFollow, speakMode, speakState } from "./speak.ts";
@@ -223,7 +223,9 @@ function Frame({ Entry, markdown, site }: { Entry: React.ComponentType; markdown
       {markdown ? (
         <Page>
           {site && <SiteHead title={site.title} date={site.date} />}
+          <LiveData stopped />
           {content}
+          <LiveData />
           <LinkedFrom />
         </Page>
       ) : (

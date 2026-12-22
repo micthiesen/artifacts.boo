@@ -48,6 +48,12 @@ in data files so each run changes data, not prose.
    dedup keys) in their own data file, not on the page.
 8. `<Sources />` for what the leads rest on.
 
+One scheduled run can look after every page that needs rechecking, instead of
+a schedule each: it calls `artifact_list` with `due: true`, rechecks what comes
+back, and moves each page's `next` forward (or takes it off, when nothing needs
+looking at again). Give a page its own schedule only when it must be
+checked at a set time or more than once a day.
+
 ## Each run
 
 - **One save per run.** Gather everything, then write once: append the log

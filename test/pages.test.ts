@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { indexPage, loginPage, policyPage } from "../src/worker/pages.ts";
+import { indexPage, localDay, loginPage, policyPage } from "../src/worker/pages.ts";
 import { listing } from "../src/worker/listing.ts";
 
 /** The page as the workspace would hand it over. */
@@ -139,4 +139,38 @@ test("only the artifact page widens its policy, and only for Listen", async () =
   // Everything else is the same.
   const rest = (csp: string) => csp.split("; ").filter((d) => !/^(script|connect|media)-src /.test(d));
   expect(rest(shell)).toEqual(rest(PAGE_CSP));
+});
+
+test("pages past their recheck day are marked, counted and listed longest overdue first, for people who manage them", async () => {
+  const pages = [
+    { ...base, id: "aaa", title: "Doctor search", archivedAt: null, recheck: "2026-12-11" },
+    { ...base, id: "bbb", title: "Prices", archivedAt: null, recheck: "2026-11-13" },
+    { ...base, id: "ccc", title: "Next month", archivedAt: null, recheck: "2027-01-05" },
+    { ...base, id: "ddd", title: "Put away", archivedAt: "2026-12-01T00:00:00Z", recheck: "2026-11-01" },
+    { ...base, id: "eee", title: "Someone else's", archivedAt: null, recheck: "2026-11-01", role: "view" as const },
+  ];
+  const today = "2026-12-11";
+  const html = await indexPage(owner, listing(pages, { archived: false, today }), brand, undefined, false, undefined, undefined, today).text();
+  expect(html).toContain('<p class="due-link"><a href="/?due=1"><span data-due-count>2</span> due for a recheck</a>');
+  expect(html.match(/Recheck due since/g)?.length).toBe(2);
+  expect(html).toContain("Recheck due since Nov 13<");
+  const due = listing(pages, { archived: false, due: true, today });
+  expect(due.rows.map((r) => r.id)).toEqual(["bbb", "aaa"]);
+  const only = await indexPage(owner, due, brand, undefined, false, undefined, "due", today).text();
+  expect(only).toContain('<h1 class="page-title">Due for a recheck</h1>');
+  expect(only).not.toContain("Next month");
+  const none = listing(pages, { archived: false, due: true, today: "2026-01-01" });
+  expect(await indexPage(owner, none, brand, undefined, false, undefined, "due", "2026-01-01").text()).toContain('data-list-empty>Nothing is due.');
+});
+
+test("paging the due list stays in it", async () => {
+  const many = Array.from({ length: 60 }, (_, i) => ({ ...base, id: `a${i}`, title: `P${i}`, archivedAt: null, recheck: "2026-01-01" }));
+  const html = await indexPage(owner, listing(many, { archived: false, due: true, today: "2026-02-01" }), brand, undefined, false, undefined, "due", "2026-02-01").text();
+  expect(html).toContain('href="/?due=1&amp;page=2"');
+});
+
+test("today is the viewer's day", () => {
+  const now = new Date("2026-12-11T02:00:00Z");
+  expect(localDay("America/Denver", now)).toBe("2026-12-10");
+  expect(localDay(undefined, now)).toBe("2026-12-11");
 });

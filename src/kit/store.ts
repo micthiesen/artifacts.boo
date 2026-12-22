@@ -2,7 +2,7 @@
 // here through useSyncExternalStore; the runtime feeds it ShellMessages and it
 // sends FrameMessages back through a pluggable transport (window.parent in the
 // frame, a fake in tests).
-import type { Backlink, ConversationView, FrameBoot, FrameMessage, JsonValue, Viewer } from "../shared/protocol.ts";
+import type { Backlink, ConversationView, Feed, FrameBoot, FrameMessage, JsonValue, Viewer } from "../shared/protocol.ts";
 import { SHARED_VALUE_MAX_BYTES } from "../shared/protocol.ts";
 
 export type Theme = "light" | "dark";
@@ -17,6 +17,7 @@ let shared: Record<string, JsonValue> = {};
 let local: Record<string, JsonValue> = {};
 let presence: string[] = [];
 let links: { backlinks: Backlink[]; linkTitles: Record<string, string> } = { backlinks: [], linkTitles: {} };
+let feeds: Feed[] = [];
 let theme: Theme = "light";
 let comments: CommentInfo = { counts: {}, canComment: false };
 /** A support case's page only: its conversation, as the shell sends it. null everywhere else. */
@@ -92,9 +93,11 @@ export function init(msg: {
   theme: Theme;
   backlinks?: Backlink[];
   linkTitles?: Record<string, string>;
+  feeds?: Feed[];
 }) {
   viewer = msg.viewer ?? ANON;
   links = { backlinks: msg.backlinks ?? [], linkTitles: msg.linkTitles ?? {} };
+  feeds = msg.feeds ?? [];
   local = { ...(msg.local ?? {}) };
   shared = { ...(msg.shared ?? {}) };
   presence = [...(msg.presence ?? [])];
@@ -109,6 +112,8 @@ export const isInitialized = () => initialized;
 export const getViewer = () => viewer;
 /** Artifacts linking here, and titles of those linked from here (both limited to what the viewer can open). */
 export const getLinks = () => links;
+/** How fresh this page's live data files are, as of when it was opened. */
+export const getFeeds = () => feeds;
 /** The title of a workspace artifact a URL points at (/a/<id>, absolute or relative), if the viewer can open it. */
 export function linkTitle(href: string): string | null {
   const m = /\/a\/(a[a-z0-9]{12})(?![a-z0-9])/.exec(href);

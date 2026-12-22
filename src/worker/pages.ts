@@ -8,7 +8,7 @@ import type { FrameBoot, Role, ShellBoot } from "../shared/protocol.ts";
 import { PRODUCT } from "../shared/brand.ts";
 import { relativeTime } from "../shared/time.ts";
 import { PLANS, type PaidPlanId } from "./plans.ts";
-import type { Listing } from "./listing.ts";
+import { isDue, type Listing } from "./listing.ts";
 import { PRICES } from "./billing.ts";
 import demos from "./demos.json";
 import demoLinks from "../../demo/links.json";
@@ -164,7 +164,7 @@ const ICON_RESTORE =
 const ICON_PIN =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
 
-type ListedArtifact = ArtifactMeta & { role: Role; unseen?: boolean; unread?: number; pinnedAt?: string };
+type ListedArtifact = ArtifactMeta & { role: Role; unseen?: boolean; unread?: number; pinnedAt?: string; recheck?: string };
 
 /**
  * A workspace's artifact list. `archived` shows the archive instead: artifacts
@@ -177,6 +177,8 @@ export function indexPage(
   summaries?: Record<string, ShareSummary>,
   archived = false,
   connect?: { mcpUrl: string; name: string },
+  only?: "due",
+  today = localDay(),
 ): Response {
   const account = `${avatar(viewer.email, brand, "workspace", { member: Boolean(viewer.member) })}${ACCOUNT_SCRIPT}`;
   const artifacts = view.rows;
@@ -184,6 +186,7 @@ export function indexPage(
   const href = (page: number, q = view.q) => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
+    if (only) params.set(only, "1");
     if (page > 1) params.set("page", String(page));
     const qs = params.toString();
     return `${here}${qs ? `?${qs}` : ""}`;
@@ -191,6 +194,7 @@ export function indexPage(
   const archivedCount = archived ? 0 : view.archivedCount;
   // Always present (hidden at zero) so archiving the first row can reveal it.
   const archivedLink = `<p class="archived-link"${archivedCount ? "" : " hidden"}><a href="/archived">${ICON_ARCHIVE}Archived · <span data-archived-count>${archivedCount}</span></a></p>`;
+  const dueLink = `<p class="due-link"${view.dueCount ? "" : " hidden"}><a href="/?due=1"><span data-due-count>${view.dueCount}</span> due for a recheck</a></p>`;
   const inView = archived ? view.archivedCount : view.activeCount;
   // Search once there's enough to search, or while a search is on.
   const search =
@@ -210,19 +214,32 @@ export function indexPage(
   let body: string;
   if (archived) {
     body = `<p class="back-link"><a href="/">← All artifacts</a></p><h1 class="page-title">Archived</h1><p class="muted page-lede">Hidden from the main list. They still open at their links, with history and comments.</p>${search}${results}${
-      view.q && !artifacts.length ? noMatch : list(artifacts, summaries, true)
+      view.q && !artifacts.length ? noMatch : list(artifacts, summaries, true, today)
     }${pager}<p class="muted archive-empty" data-list-empty${artifacts.length || view.q ? " hidden" : ""}>Nothing archived.</p>`;
+  } else if (only === "due") {
+    body = `<p class="back-link"><a href="/">← All artifacts</a></p><h1 class="page-title">Due for a recheck</h1><p class="muted page-lede">Artifacts past their recheck date, longest overdue first. Ask your agent to recheck them, or archive the ones you're done with.</p>${list(artifacts, summaries, false, today)}${pager}<p class="muted archive-empty" data-list-empty${artifacts.length ? " hidden" : ""}>Nothing is due.</p>`;
   } else if (!view.activeCount) {
     const nothing = viewer.member
       ? firstRun(connect)
       : `<section class="empty"><h1>Nothing here yet</h1><p class="muted">Artifacts in ${escapeHtml(brand.name)} shared with ${escapeHtml(viewer.email)} will show up here.</p></section>`;
     body = view.archivedCount ? `<section class="empty"><h1>All tidy</h1><p class="muted">Everything here is archived.</p></section>${archivedLink}` : nothing;
   } else {
-    body = `<h1 class="page-title">Artifacts</h1>${search}${results}${view.q && !artifacts.length ? noMatch : list(artifacts, summaries, false)}${pager}<section class="empty" data-list-empty hidden><h1>All tidy</h1><p class="muted">Everything here is archived.</p></section>${archivedLink}`;
+    body = `<h1 class="page-title">Artifacts</h1>${search}${view.q ? "" : dueLink}${results}${view.q && !artifacts.length ? noMatch : list(artifacts, summaries, false, today)}${pager}<section class="empty" data-list-empty hidden><h1>All tidy</h1><p class="muted">Everything here is archived.</p></section>${archivedLink}`;
   }
   const script = `<script type="module" src="${asset("/static/home.js")}"></script>`;
   const title = archived ? `Archived · ${brand.name}` : brand.name;
   return page(title, `${topBar(brand, account)}<main class="content">${body}</main>${script}`);
+}
+
+/** Today as YYYY-MM-DD in a time zone (UTC when it's unknown). */
+export function localDay(timeZone = "UTC", now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+/** A YYYY-MM-DD day as "Nov 13", with the year when it isn't this one. */
+function shortDay(day: string, today: string): string {
+  const year = day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric";
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year }).format(new Date(`${day}T00:00:00Z`));
 }
 
 /** A new workspace's empty list: connect an agent, then ask it for a first artifact. */
@@ -238,11 +255,12 @@ function firstRun(connect?: { mcpUrl: string; name: string }): string {
 <p class="muted small">It signs you in the first time. Artifacts people share with you show up here too.</p></section>`;
 }
 
-function list(artifacts: ListedArtifact[], summaries: Record<string, ShareSummary> | undefined, archived: boolean): string {
+function list(artifacts: ListedArtifact[], summaries: Record<string, ShareSummary> | undefined, archived: boolean, today: string): string {
   return `<ul class="list" data-list="${archived ? "archived" : "active"}">${artifacts
     .map((a, i) => {
       const when = archived ? `archived ${relativeTime(a.archivedAt!)}` : relativeTime(a.updatedAt);
       const manages = a.role === "owner";
+      const due = isDue(a, today);
       const pinned = Boolean(a.pinnedAt) && !archived;
       // Anyone pins for themselves (the main list only); owners also archive.
       const pin = archived
@@ -257,11 +275,11 @@ function list(artifacts: ListedArtifact[], summaries: Record<string, ShareSummar
         : "";
       const action = pin || archiveAction ? `<span class="row-actions">${pin}${archiveAction}</span>` : "";
       const summary = manages ? summaries?.[a.id] : undefined;
-      return `<li data-id="${a.id}" data-order="${i}" data-updated="${escapeHtml(a.updatedAt)}"${pinned ? ` data-pinned="${escapeHtml(a.pinnedAt!)}"` : ""} data-title="${escapeHtml(a.title)}"><a href="/a/${a.id}"><span class="title">${escapeHtml(a.title)}${archived ? "" : activityBadge(a)}</span>${
+      return `<li data-id="${a.id}" data-order="${i}" data-updated="${escapeHtml(a.updatedAt)}"${pinned ? ` data-pinned="${escapeHtml(a.pinnedAt!)}"` : ""} ${due ? " data-due" : ""} data-title="${escapeHtml(a.title)}"><a href="/a/${a.id}"><span class="title">${escapeHtml(a.title)}${archived ? "" : activityBadge(a)}</span>${
         a.description ? `<span class="desc">${escapeHtml(a.description)}</span>` : ""
       }${sharingLine(summary)}<span class="meta">${when} · v${a.version}${a.public && !summary ? " · public" : ""}${
         manages ? "" : ` · ${a.role}`
-      } · <code>${a.id}</code></span></a>${action}</li>`;
+      } · <code>${a.id}</code>${due ? `<span class="due"><span class="sep"> · </span>Recheck due since ${shortDay(a.recheck!, today)}</span>` : ""}</span></a>${action}</li>`;
     })
     .join("")}</ul>`;
 }

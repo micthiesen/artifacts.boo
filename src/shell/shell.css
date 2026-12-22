@@ -725,7 +725,15 @@ div.thread-anchor { cursor: default; }
 .row-action.pin[aria-pressed="true"] svg { fill: currentColor; }
 
 .archived-link { margin: 2rem 0 0; text-align: center; font-size: 13px; }
-.archived-link[hidden] { display: none; }
+.archived-link[hidden], .due-link[hidden] { display: none; }
+.due-link { margin: 0 0 .9rem; font-size: 14px; }
+.due-link a { display: inline-block; padding: .2rem 0; color: var(--caution); font-variant-numeric: tabular-nums; }
+.list .meta .due { color: var(--caution); white-space: nowrap; }
+.list .meta .due .sep { color: var(--muted-fg); }
+@media (max-width: 560px) {
+  .list .meta .due { display: block; }
+  .list .meta .due .sep { display: none; }
+}
 .archived-link a { display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .7rem; border-radius: 999px; color: var(--muted-fg); font-variant-numeric: tabular-nums; }
 .archived-link a:hover { color: var(--fg); background: var(--muted); text-decoration: none; }
 .archived-link svg { width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }

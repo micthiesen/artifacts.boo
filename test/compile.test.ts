@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { bareCode, buildArtifact, compileFile } from "../src/worker/compile.ts";
+import { bareCode, buildArtifact, compileFile, recheckDay } from "../src/worker/compile.ts";
 
 const files = new Set<string>(["app.tsx", "chart.tsx"]);
 
@@ -362,4 +362,21 @@ test("THREE.<name> is held to the pinned three.js revision, with the nearest rea
   // Named imports go through the same list; text in a string names nothing.
   expect((await messages(sceneApp(SCENE_OK, 'import { BoxGeometri } from "three";\nimport * as THREE from "three";\nimport { Scene } from "@a/ui";')))[0]).toContain('"BoxGeometri" is not exported by three. Did you mean BoxGeometry?');
   expect(await messages(sceneApp('return <Scene title="A" description="Made with THREE.js" build={({ scene, label }) => { scene.add(new THREE.Group()); label("THREE.js", [0, 0, 0]); }} />;'))).toEqual([]);
+});
+
+test("the recheck day is the earliest literal next, from stamps and shortlists", () => {
+  expect(recheckDay({ "index.mdx": "# T" })).toBeNull();
+  expect(recheckDay({ "index.mdx": '<AsOf checked="2026-10-01" next="2026-12-01" />\n<AsOf checked="2026-10-01" next="soon" />' })).toBe("2026-12-01");
+  const page = { "index.mdx": '<Shortlist />\n\n<AsOf checked="2026-10-01" next="2026-12-01" />' };
+  expect(recheckDay({ ...page, "data/shortlist.json": '{"next":"2026-11-02"}' })).toBe("2026-11-02");
+  expect(recheckDay({ ...page, "data/shortlist.json": "null" })).toBe("2026-12-01");
+  // An example in a code block isn't a stamp.
+  expect(recheckDay({ "index.mdx": '```mdx\n<AsOf checked="2026-10-01" next="2026-12-01" />\n```' })).toBeNull();
+});
+
+test("AsOf needs a date or a live file", async () => {
+  const errors = async (tag: string) => (await buildArtifact({ "index.mdx": `# T\n\n${tag}\n` })).errors.map((e) => e.message).join();
+  expect(await errors("<AsOf />")).toContain("<AsOf> needs checked=");
+  expect(await errors('<AsOf data="prices.json" scope="prices" />')).toBe("");
+  expect(await errors("<AsOf checked={x.day} />".replace("x.day", '["2026-10-01"][0]'))).toBe("");
 });

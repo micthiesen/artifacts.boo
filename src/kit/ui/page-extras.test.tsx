@@ -8,7 +8,8 @@ const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const store = await import("../store.ts");
-const { Collection, LinkedFrom } = await import("./page-extras.tsx");
+const { Collection, LinkedFrom, LiveData } = await import("./page-extras.tsx");
+const { AsOf } = await import("./evidence.tsx");
 
 afterAll(async () => {
   await new Promise((r) => setTimeout(r, 20));
@@ -78,4 +79,28 @@ test("the Linked from footer stands down while a collection is on the page", asy
   const none = await render(<Collection empty="No pages yet." />);
   expect(none.container.textContent).toContain("No pages yet.");
   await none.unmount();
+});
+
+test("live data says its age at the end, warns above once stopped, and stands down for a file an AsOf stamps", async () => {
+  const at = new Date(Date.now() - 12 * 60_000).toISOString();
+  const init = (feeds: unknown) => store.init({ viewer: VIEWER, local: {}, shared: {}, presence: [], theme: "dark", feeds: feeds as never });
+  const page = async (node?: React.ReactNode) => {
+    const { container, unmount } = await render(<><LiveData stopped />{node}<hr /><LiveData /></>);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    const html = container.innerHTML.split("<hr>").map((h) => h.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, ""));
+    await unmount();
+    return html;
+  };
+  init(undefined);
+  expect(await page()).toEqual(["", ""]);
+  init([{ path: "data/a.json", at }]);
+  expect(await page()).toEqual(["", "Live data, updated 12 min ago"]);
+  init([{ path: "data/a.json", at, stopped: true }]);
+  expect(await page()).toEqual(["This page's live data has stopped updating. Last updated 12 min ago.", ""]);
+  const stamped = await page(<AsOf data="a.json" scope="prices" />);
+  expect(stamped[0]).toContain("Updated 12 min ago");
+  expect(stamped[0]).toContain("Stopped updating");
+  expect(stamped[0]).not.toContain("This page's live data");
+  init([]);
+  expect((await page(<AsOf data="a.json" />))[0]).toContain("Data as saved, not updating");
 });

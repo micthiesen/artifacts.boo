@@ -8,12 +8,13 @@ import Lightbulb from "lucide-react/dist/esm/icons/lightbulb.mjs";
 import Quote from "lucide-react/dist/esm/icons/quote.mjs";
 import * as store from "../store.ts";
 import { useData } from "../hooks.ts";
-import type { ClaimStatus } from "./evidence.tsx";
+import { feedPath, type ClaimStatus } from "./evidence.tsx";
 import { checkSources, parseDay, SOURCE_ID, SOURCE_KINDS, type Source, type SourceKind } from "../../shared/sources.ts";
 
 export { checkSources, parseDay, SOURCE_ID, SOURCE_KINDS };
 import { ChevronRight, CircleCheck, TriangleAlert } from "./icons.ts";
 import { Callout } from "./layout.tsx";
+import { relativeTime } from "../../shared/time.ts";
 import { Badge } from "./primitives.tsx";
 import { cn, useNow } from "./utils.ts";
 
@@ -106,7 +107,36 @@ export function CiteImpl({ id, data = "sources.json" }: { id: string; data?: str
 }
 
 /** The absolute date stays visible beside the relative one: a title alone would be hover-only. */
-export function AsOfImpl({ checked, next, scope, className }: { checked: string; next?: string; scope?: React.ReactNode; className?: string }) {
+export function AsOfImpl({ checked, data, ...rest }: { checked?: string; data?: string; next?: string; scope?: React.ReactNode; className?: string }) {
+  return data ? <LiveAsOf data={data} scope={rest.scope} className={rest.className} /> : <CheckedAsOf checked={checked ?? ""} {...rest} />;
+}
+
+const STAMP = "inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-md border px-2 py-px align-baseline text-[13px] leading-5 tabular-nums";
+
+function LiveAsOf({ data, scope, className }: { data: string; scope?: React.ReactNode; className?: string }) {
+  useNow(60_000);
+  useSyncExternalStore(store.subscribe, store.getFeeds);
+  const feed = store.getFeeds().find((f) => f.path === feedPath(data));
+  // The render check has no shell to say how fresh the data is. A copy or a published page keeps the data it had.
+  const text = feed?.at ? null : store.getBoot()?.check ? "Live data, updated when fetched" : feed ? (feed.stopped ? "Live data isn't arriving" : "Live data hasn't arrived yet") : "Data as saved, not updating";
+  const Icon = feed?.stopped ? TriangleAlert : Clock;
+  return (
+    <span className={cn(STAMP, feed?.stopped ? "border-caution/30 bg-caution/10 text-caution" : "border-border bg-muted/60 text-foreground/90", className)}>
+      <Icon aria-hidden className="size-3.5 shrink-0 self-center" />
+      <span>
+        {text ?? (
+          <>
+            Updated <time dateTime={feed!.at!}>{relativeTime(feed!.at!)}</time>
+          </>
+        )}
+      </span>
+      {scope && <span className={feed?.stopped ? "" : "text-muted-foreground"}>· {scope}</span>}
+      {feed?.stopped && feed.at && <span className="font-semibold">· Stopped updating</span>}
+    </span>
+  );
+}
+
+function CheckedAsOf({ checked, next, scope, className }: { checked: string; next?: string; scope?: React.ReactNode; className?: string }) {
   const now = useNow(60 * 60_000);
   const f = freshness(checked, next, new Date(now));
   if (!f) return <Broken text="[date?]" why={`AsOf: "${checked}" isn't an ISO date like 2026-10-28`} />;
@@ -116,7 +146,7 @@ export function AsOfImpl({ checked, next, scope, className }: { checked: string;
     <span
       title={title}
       className={cn(
-        "inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 rounded-md border px-2 py-px align-baseline text-[13px] leading-5 tabular-nums",
+        STAMP,
         f.due ? "border-caution/30 bg-caution/10 text-caution" : "border-border bg-muted/60 text-foreground/90",
         className,
       )}

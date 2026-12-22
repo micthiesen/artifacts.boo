@@ -320,6 +320,29 @@ The code is under FSL-1.1-ALv2 (`LICENSE.md`): anyone may self-host it for
 their own organization, but not offer it as a competing hosted service, and
 each release becomes Apache 2.0 after two years.
 
+## Keeping pages current
+
+A page that goes stale silently is worse than one that says it is stale.
+Three things keep pages honest, none of which runs while nobody uses them:
+
+- A page names the day it needs checking again (`AsOf next`, a Shortlist's
+  `next`). The workspace keeps the earliest one per artifact in `rechecks`,
+  derived from the files like `links`, and compares it with today when
+  someone opens the list or an agent asks for `due` pages. There is no timer
+  and no reminder; the owner's own scheduled agent does the rechecking. Only
+  people who manage the page see it as due.
+- Live data says how old it is to every reader, not only the owner, from
+  `sources.last_ok` (the last fetch that worked). It counts as stopped after
+  two missed turns. Readers never see the URL or the error, which can name
+  private systems.
+- Whoever makes a page knows what ends it, and archives it then.
+
+Decided against: labelling pages "living" or "ephemeral" (the `next` date
+already says which, and a label would go stale too), archiving by age (an old
+page can still be the right one, and nobody asked for it to go), and fetching
+live data with the reader's own connected accounts (two readers would see
+different pages, and artifact code would gain access to the reader's data).
+
 ## Deliberately not built yet
 
 Billing, turning on self-serve signup, SSO/SCIM, custom domains for the

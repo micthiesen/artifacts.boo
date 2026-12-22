@@ -19,6 +19,7 @@ import { signToken } from "./session.ts";
 import { sendShare } from "./mail.ts";
 import type { DirectoryApi } from "./directory.ts";
 import { publicMessage } from "./errors.ts";
+import { isDue } from "./listing.ts";
 import { APP_VERSION } from "./pages.ts";
 import { ops } from "./ops.ts";
 import type { Env } from "./index.ts";
@@ -390,20 +391,23 @@ export const TOOLS: Tool[] = [
     name: "artifact_list",
     title: "artifacts.boo: list",
     description:
-      "artifacts.boo: list the artifacts the user this agent acts for can see in this workspace (theirs, ones shared with them or the workspace, and for an admin every artifact), newest first (the user's pins on top), with their role and owner, 50 a page. Optional search over titles, descriptions and the artifacts' current files (to find which artifact mentions something; then artifact_grep inside it). Archived artifacts are left out unless archived is true. Where the workspace has a site, an artifact its owner published there says so: its address, the version on the site, and whether newer changes are waiting for the owner to publish.",
+      "artifacts.boo: list the artifacts the user this agent acts for can see in this workspace (theirs, ones shared with them or the workspace, and for an admin every artifact), newest first (the user's pins on top), with their role and owner, 50 a page. Optional search over titles, descriptions and the artifacts' current files (to find which artifact mentions something; then artifact_grep inside it). Archived artifacts are left out unless archived is true. A page that says when it needs checking again (<AsOf next>, a Shortlist's next) shows that day as recheck; due: true lists only the ones the user manages whose day has come, longest overdue first, which is what a scheduled run that keeps pages current starts from. Where the workspace has a site, an artifact its owner published there says so: its address, the version on the site, and whether newer changes are waiting for the owner to publish.",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Words that must all appear in the artifact's title, description, id or current files (case-insensitive)." },
         archived: { type: "boolean", description: "true: list only archived artifacts. Default: only active ones." },
+        due: { type: "boolean", description: "true: only pages the user manages that are due for a recheck, longest overdue first." },
         page: { type: "integer", minimum: 1, description: "Page of 50, newest first. Default 1." },
       },
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
     run: async (args, { hub, origin, person }) => {
-      const archived = args.archived === true;
-      const [view, onSite] = await Promise.all([hub.listPage(person, { archived, q: args.query, page: args.page }), hub.siteStates()]);
+      const due = args.due === true;
+      const archived = args.archived === true && !due;
+      const today = new Date().toISOString().slice(0, 10);
+      const [view, onSite] = await Promise.all([hub.listPage(person, { archived, due, today, q: args.query, page: args.page }), hub.siteStates()]);
       const rows = view.rows
         .map((a) => ({
           id: a.id,
@@ -416,13 +420,14 @@ export const TOOLS: Tool[] = [
           updatedAt: a.updatedAt,
           archivedAt: a.archivedAt,
           url: url(origin, a.id),
+          ...(a.recheck ? { recheck: a.recheck, due: isDue(a, today) } : {}),
           ...(onSite[a.id] ? { site: siteInfo(onSite[a.id], a.version) } : {}),
         }));
-      const hidden = archived ? 0 : view.archivedCount;
+      const hidden = archived || due ? 0 : view.archivedCount;
       // Titles and descriptions of others' artifacts are their words.
       const lines = rows.map(
         (a) =>
-          `${a.id} v${a.version} ${quoted(a.title)}${a.description ? `: ${quoted(a.description)}` : ""} [${a.owner === person ? "yours" : `${a.role}, owner ${a.owner}`}]${a.archivedAt ? ` (archived ${a.archivedAt.slice(0, 10)})` : ""}${onSite[a.id] ? ` {${siteLine(onSite[a.id], a.version)}}` : ""}`,
+          `${a.id} v${a.version} ${quoted(a.title)}${a.description ? `: ${quoted(a.description)}` : ""} [${a.owner === person ? "yours" : `${a.role}, owner ${a.owner}`}]${a.archivedAt ? ` (archived ${a.archivedAt.slice(0, 10)})` : ""}${a.due ? ` (due for a recheck since ${a.recheck})` : ""}${onSite[a.id] ? ` {${siteLine(onSite[a.id], a.version)}}` : ""}`,
       );
       if (rows.some((a) => a.owner !== person)) lines.unshift(PEOPLE_SAID);
       if (view.pages > 1) lines.push(`(Page ${view.page} of ${view.pages}, ${view.total} in all${view.page < view.pages ? `; pass page: ${view.page + 1} for more` : ""}.)`);
@@ -432,7 +437,7 @@ export const TOOLS: Tool[] = [
           ? lines.join("\n")
           : view.page > view.pages && view.total
             ? `No more: page ${view.page} is past the last (${view.pages}).`
-            : view.q ? `Nothing matches “${view.q}”.` : archived ? "No archived artifacts." : ["No artifacts.", ...lines].join("\n"),
+            : view.q ? `Nothing${due ? " due" : ""} matches “${view.q}”.` : due ? "Nothing is due for a recheck." : archived ? "No archived artifacts." : ["No artifacts.", ...lines].join("\n"),
         structured: { artifacts: rows, page: view.page, pages: view.pages, total: view.total },
       };
     },

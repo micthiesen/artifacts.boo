@@ -15,6 +15,7 @@ import {
   type PolicyKind,
   frameDocument,
   indexPage,
+  localDay,
   loginPage,
   messagePage,
   passkeyOfferPage,
@@ -620,9 +621,12 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     if (slug === SUPPORT_SLUG && !archived && url.searchParams.get("view") !== "artifacts" && !url.searchParams.has("q") && !url.searchParams.has("page")) {
       return supportHome(url, env, hub, viewer.email, brand);
     }
-    const data = await hub.indexData(viewer.email, { archived, q: url.searchParams.get("q"), page: url.searchParams.get("page") });
+    const due = !archived && url.searchParams.get("due") === "1";
+    // The viewer's own day, so the list and the page's stamp agree on what's due.
+    const today = localDay((request as { cf?: { timezone?: string } }).cf?.timezone);
+    const data = await hub.indexData(viewer.email, { archived, due, today, q: url.searchParams.get("q"), page: url.searchParams.get("page") });
     brand.colour = data.colour;
-    return indexPage({ email: viewer.email, member: data.member }, data, brand, data.summaries, archived, { mcpUrl: `${url.origin}/mcp`, name: `artifacts-${slug}` });
+    return indexPage({ email: viewer.email, member: data.member }, data, brand, data.summaries, archived, { mcpUrl: `${url.origin}/mcp`, name: `artifacts-${slug}` }, due ? "due" : undefined, today);
   }
   if (path === "/me") {
     if (!viewer.email) return signIn("/me");
@@ -765,7 +769,7 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
       if (body?.message) await hub.recordError(id, here.email, String(body.message).slice(0, 2000), body.stack ? String(body.stack).slice(0, 4000) : undefined);
       return new Response(null, { status: 204 });
     }
-    const { meta, visit, member, backlinks, linkTitles, colours, site, siteSignIn } = opened as Extract<typeof opened, { meta: unknown }>;
+    const { meta, visit, member, backlinks, linkTitles, feeds, colours, site, siteSignIn } = opened as Extract<typeof opened, { meta: unknown }>;
     if (here.email && colours[here.email] !== undefined) brand.colour = colours[here.email];
     const token = await signToken(env.SESSION_SECRET, "frame", FRAME_TTL, { id, e: here.email, w: slug });
     // A support request's own page shows its conversation in the page, and gives an operator (nobody else) the
@@ -784,6 +788,7 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
         apex: apexOrigin(env),
         ...(backlinks?.length ? { backlinks } : {}),
         ...(linkTitles && Object.keys(linkTitles).length ? { linkTitles } : {}),
+        ...(feeds.length ? { feeds } : {}),
         member: Boolean(member),
         admin: member === "admin" && !scoped,
         scoped,

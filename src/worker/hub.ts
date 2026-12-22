@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PALETTE } from "../shared/who.ts";
 import { retireSignalBlobs } from "./restyle.ts";
-import { BUILD_STAMP, buildArtifact, type Build, type CompileError } from "./compile.ts";
+import { BUILD_STAMP, buildArtifact, recheckDay, type Build, type CompileError } from "./compile.ts";
 import { CHECK_LOGIC, isDefaultView, renderCheck, type CheckEnv, type CheckOutcome, type CheckView, type RenderCheck } from "./check.ts";
 import { domainOf, isValidPrincipal, sharePrincipal, WORKSPACE_PRINCIPAL } from "./principal.ts";
 import { applyJsonPatch, applyTextEdits, EditError, grepFiles, type JsonPatchOp, type TextEdit } from "./edit.ts";
@@ -89,6 +89,7 @@ import {
   type Anchor,
   REACTIONS,
   type Backlink,
+  type Feed,
   type JsonValue,
   type Person,
   type Role,
@@ -423,6 +424,17 @@ export const MIGRATIONS: Migration[] = [
   // A support request's page shows one projection of its record (case/view) where it had three keys kept in step
   // by hand; the support service writes the new one the next time it touches the request.
   (sql) => sql.exec(`DELETE FROM state WHERE key IN ('case/status', 'case/plan', 'case/log')`),
+  // The day each page says it needs checking again (recheckDay). Derived like links: not backed up, and filled in
+  // for existing artifacts by the same backfill.
+  // sources.last_ok is when a fetch last worked, which is how old the page's data really is; last_fetch moves on failures too.
+  (sql) =>
+    sql.exec(`
+      CREATE TABLE rechecks (artifact_id TEXT PRIMARY KEY, day TEXT NOT NULL);
+      INSERT INTO settings (key, value) SELECT 'links_backfill', '' WHERE EXISTS (SELECT 1 FROM artifacts)
+        ON CONFLICT (key) DO UPDATE SET value = '';
+      ALTER TABLE sources ADD COLUMN last_ok TEXT;
+      UPDATE sources SET last_ok = last_fetch WHERE last_status = 'ok';
+    `),
 ];
 
 /** Links to other artifacts in this workspace, from file contents: /a/<id> (absolute or relative). */
@@ -444,10 +456,13 @@ function linkTargets(files: Record<string, string>, self: string): Set<string> {
   return out;
 }
 
-/** Replace one artifact's links. Targets that don't exist (yet, or any more) drop out when links are read. */
-function setLinks(sql: SqlStorage, id: string, files: Record<string, string>) {
+/** Replace what is derived from one artifact's files: its links and its recheck day. Links to artifacts that don't exist (yet, or any more) drop out when read. */
+function setDerived(sql: SqlStorage, id: string, files: Record<string, string>) {
   sql.exec(`DELETE FROM links WHERE artifact_id = ?`, id);
   for (const to of linkTargets(files, id)) sql.exec(`INSERT OR IGNORE INTO links (artifact_id, to_id) VALUES (?, ?)`, id, to);
+  const day = recheckDay(files);
+  if (day) sql.exec(`INSERT INTO rechecks (artifact_id, day) VALUES (?, ?) ON CONFLICT (artifact_id) DO UPDATE SET day = excluded.day`, id, day);
+  else sql.exec(`DELETE FROM rechecks WHERE artifact_id = ?`, id);
 }
 
 /** MCP event webhooks: how soon after activity they go out, how long a subscription lasts, how hard to retry. */
@@ -1209,7 +1224,7 @@ export class Workspace extends DurableObject {
    * Everything this person can see, newest first, with their role and what's
    * new for them. A fixed handful of queries however many artifacts there are.
    */
-  list(email: string | null): (ArtifactMeta & { role: Role; unseen?: boolean; unread?: number; pinnedAt?: string })[] {
+  list(email: string | null): (ArtifactMeta & { role: Role; unseen?: boolean; unread?: number; pinnedAt?: string; recheck?: string })[] {
     if (!email) return [];
     const member = this.memberRole(email);
     const principals = [email, domainOf(email), ...(member ? [WORKSPACE_PRINCIPAL] : [])];
@@ -1239,14 +1254,16 @@ export class Workspace extends DurableObject {
         .map((r) => [r.id as string, r.n as number]),
     );
     const pins = new Map(this.sql.exec(`SELECT artifact_id, pinned_at FROM pins WHERE email = ?`, email).toArray().map((r) => [r.artifact_id as string, r.pinned_at as string]));
-    const out: (ArtifactMeta & { role: Role; unseen?: boolean; unread?: number; pinnedAt?: string })[] = [];
+    const rechecks = new Map(this.sql.exec(`SELECT artifact_id, day FROM rechecks`).toArray().map((r) => [r.artifact_id as string, r.day as string]));
+    const out: (ArtifactMeta & { role: Role; unseen?: boolean; unread?: number; pinnedAt?: string; recheck?: string })[] = [];
     for (const r of this.sql.exec(`SELECT * FROM artifacts ORDER BY updated_at DESC`)) {
       const meta = toMeta(r);
       const role: Role | undefined = member === "admin" || meta.owner === email ? "owner" : shared.get(meta.id);
       if (!role) continue;
       const s = seen.get(meta.id);
       const pinnedAt = pins.get(meta.id);
-      out.push({ ...meta, role, unseen: s ? (s.version as number) < meta.version : true, unread: unread.get(meta.id) ?? 0, ...(pinnedAt ? { pinnedAt } : {}) });
+      const recheck = rechecks.get(meta.id);
+      out.push({ ...meta, role, unseen: s ? (s.version as number) < meta.version : true, unread: unread.get(meta.id) ?? 0, ...(pinnedAt ? { pinnedAt } : {}), ...(recheck ? { recheck } : {}) });
     }
     // Your pins first, most recently pinned on top; the rest by last update.
     return out.sort((a, b) => (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? ""));
@@ -1500,6 +1517,7 @@ export class Workspace extends DurableObject {
     this.ctx.storage.transactionSync(() => {
       for (const t of ARTIFACT_TABLES) this.sql.exec(`DELETE FROM ${t} WHERE artifact_id = ?`, id);
       this.sql.exec(`DELETE FROM links WHERE artifact_id = ? OR to_id = ?`, id, id);
+      this.sql.exec(`DELETE FROM rechecks WHERE artifact_id = ?`, id);
       this.sql.exec(`DELETE FROM artifacts WHERE id = ?`, id);
     });
     this.markDirty();
@@ -2566,10 +2584,10 @@ export class Workspace extends DurableObject {
     if (url.username || url.password) throw new HubError("sources can't carry credentials");
     const every = Math.min(Math.max(Math.round(input.everyMinutes), 15), 7 * 24 * 60);
     this.sql.exec(
-      `INSERT INTO sources (artifact_id, path, url, every_minutes, pick, last_fetch, last_status, last_error)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL)
+      `INSERT INTO sources (artifact_id, path, url, every_minutes, pick, last_fetch, last_status, last_error, last_ok)
+       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)
        ON CONFLICT (artifact_id, path) DO UPDATE SET url = excluded.url, every_minutes = excluded.every_minutes,
-         pick = excluded.pick, last_fetch = NULL, last_status = NULL, last_error = NULL`,
+         pick = excluded.pick, last_fetch = NULL, last_status = NULL, last_error = NULL, last_ok = NULL`,
       id,
       input.path,
       url.href,
@@ -2625,7 +2643,7 @@ export class Workspace extends DurableObject {
         error = (err as Error).message.slice(0, 300);
       }
       this.sql.exec(
-        `UPDATE sources SET last_fetch = ?, last_status = ?, last_error = ? WHERE artifact_id = ? AND path = ?`,
+        `UPDATE sources SET last_fetch = ?1, last_status = ?2, last_error = ?3, last_ok = CASE WHEN ?2 = 'ok' THEN ?1 ELSE last_ok END WHERE artifact_id = ?4 AND path = ?5`,
         new Date().toISOString(),
         status,
         error,
@@ -2679,9 +2697,9 @@ export class Workspace extends DurableObject {
 
   /** Everything the index page needs, in one call: membership, the list, and sharing for what you manage. */
   /** One page of the artifact list for this person (see listing.ts), with sharing summaries for its rows. */
-  async indexData(email: string, view: { archived?: boolean; q?: unknown; page?: unknown } = {}) {
+  async indexData(email: string, view: { archived?: boolean; q?: unknown; page?: unknown; due?: boolean; today?: string } = {}) {
     const member = await this.autoJoin(email);
-    const page = listing(this.list(email), { archived: view.archived === true, q: view.q, page: view.page, inContent: this.contentSearch(view.q) });
+    const page = listing(this.list(email), { archived: view.archived === true, q: view.q, page: view.page, due: view.due, today: view.today, inContent: this.contentSearch(view.q) });
     return { member, ...page, summaries: this.shareSummaries(email, page.rows), ...this.colourOf(member ? email : null) };
   }
 
@@ -2708,8 +2726,8 @@ export class Workspace extends DurableObject {
   }
 
   /** One page of what this person can see, searched here so only that page crosses to the Worker. A page past the end is empty. */
-  listPage(email: string, view: { archived?: boolean; q?: unknown; page?: unknown } = {}) {
-    return listing(this.list(email), { archived: view.archived === true, q: view.q, page: view.page, clamp: false, inContent: this.contentSearch(view.q) });
+  listPage(email: string, view: { archived?: boolean; q?: unknown; page?: unknown; due?: boolean; today?: string } = {}) {
+    return listing(this.list(email), { archived: view.archived === true, q: view.q, page: view.page, due: view.due, today: view.today, clamp: false, inContent: this.contentSearch(view.q) });
   }
 
   /**
@@ -2734,7 +2752,23 @@ export class Workspace extends DurableObject {
       // From a link the owner reads and comments but can't publish: when a draft is waiting, the page says how.
       ...(full === "owner" && scoped && this.siteState(id)?.unpublishedChanges ? { siteSignIn: true } : {}),
       ...(scoped ? {} : this.linksFor(id, email)),
+      feeds: this.feeds(id),
     };
+  }
+
+  /** How fresh each live data file is, for everyone who opens the page. Where it comes from and why a fetch failed stay with whoever manages it. */
+  private feeds(id: string): Feed[] {
+    const allowed = new Set(this.allowedHosts());
+    return this.sql
+      .exec(`SELECT * FROM sources WHERE artifact_id = ? ORDER BY path`, id)
+      .toArray()
+      .map((r) => {
+        const at = (r.last_ok as string | null) ?? null;
+        const s = toSource(r, allowed);
+        // Two missed turns and some slack: one failed or late fetch is ordinary and the next usually makes it good.
+        const late = at !== null && Date.now() - Date.parse(at) > (2 * s.everyMinutes + 15) * 60_000;
+        return { path: s.path, at, ...(late || (at === null && (s.lastStatus === "error" || !s.approved)) ? { stopped: true } : {}) };
+      });
   }
 
   /**
@@ -3066,7 +3100,10 @@ export class Workspace extends DurableObject {
     this.sql.exec(`DELETE FROM event_subs`);
     // A backup from before reactions leaves that table as it was: drop those whose comments it didn't bring.
     this.sql.exec(`DELETE FROM reactions WHERE comment_id NOT IN (SELECT id FROM comments)`);
+    // A backup from before last_ok was recorded.
+    this.sql.exec(`UPDATE sources SET last_ok = last_fetch WHERE last_ok IS NULL AND last_status = 'ok'`);
     this.sql.exec(`DELETE FROM links`);
+    this.sql.exec(`DELETE FROM rechecks`);
     this.setSetting("links_backfill", "");
     // A backup from before the restyle brings the retired gradient classes back: run the pass again.
     this.setSetting("restyle_pass", "");
@@ -4342,7 +4379,7 @@ export class Workspace extends DurableObject {
     );
     this.sql.exec(`DELETE FROM history WHERE artifact_id = ? AND version <= ?`, id, version - HISTORY_KEEP);
     this.collectBlobs(id);
-    setLinks(this.sql, id, files);
+    setDerived(this.sql, id, files);
     this.countSave();
   }
 
@@ -4354,12 +4391,12 @@ export class Workspace extends DurableObject {
     for (const id of ids) {
       const files: Record<string, string> = {};
       for (const r of this.sql.exec(
-        `SELECT f.path, b.content FROM files f JOIN blobs b ON b.artifact_id = f.artifact_id AND b.hash = f.hash WHERE f.artifact_id = ? AND f.path NOT LIKE 'data/%'`,
+        `SELECT f.path, b.content FROM files f JOIN blobs b ON b.artifact_id = f.artifact_id AND b.hash = f.hash WHERE f.artifact_id = ? AND (f.path NOT LIKE 'data/%' OR b.content LIKE '%"next"%')`,
         id,
       )) {
         files[r.path as string] = r.content as string;
       }
-      setLinks(this.sql, id, files);
+      setDerived(this.sql, id, files);
     }
     this.setSetting("links_backfill", ids.length === LINKS_BATCH ? ids[ids.length - 1] : null);
     return ids.length === LINKS_BATCH;

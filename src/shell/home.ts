@@ -27,6 +27,15 @@ function adjustCount(delta: number) {
   el.closest<HTMLElement>(".archived-link")!.hidden = n === 0;
 }
 
+/** The "N due for a recheck" link follows a due row being archived or restored. */
+function adjustDue(li: HTMLLIElement, delta: number) {
+  const el = document.querySelector<HTMLElement>("[data-due-count]");
+  if (!el || li.dataset.due === undefined) return;
+  const n = Math.max(0, Number(el.textContent) + delta);
+  el.textContent = String(n);
+  el.closest<HTMLElement>(".due-link")!.hidden = n === 0;
+}
+
 /** While searching, the "N matches" line follows rows leaving (archived) or coming back (undo). */
 function adjustMatches(delta: number) {
   const el = document.querySelector<HTMLElement>(".list-count");
@@ -109,7 +118,10 @@ function undo(li: HTMLLIElement, list: HTMLUListElement, id: string, archive: bo
     () => {
       restoreRow(li, list);
       adjustMatches(1);
-      if (archive) adjustCount(-1);
+      if (archive) {
+        adjustCount(-1);
+        adjustDue(li, 1);
+      }
     },
     (err: Error) => toast(`Couldn't undo: ${err.message}`, { label: "Retry", run: () => undo(li, list, id, archive) }),
   );
@@ -175,7 +187,10 @@ document.addEventListener("click", (e) => {
   setArchived(id, archive).then(
     (r) => {
       const list = removeRow(li);
-      if (archive) adjustCount(1);
+      if (archive) {
+        adjustCount(1);
+        adjustDue(li, -1);
+      }
       adjustMatches(-1);
       // Archiving leaves a published page on the site; say so, with the way to take it off. Short, since a toast is
       // one line and cuts a long title off.

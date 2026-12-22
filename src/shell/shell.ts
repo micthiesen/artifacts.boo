@@ -164,7 +164,7 @@ function post(msg: ShellMessage) {
 function maybeInit() {
   if (!frameReady || initSent || !snapshotReceived) return;
   initSent = true;
-  post({ t: "init", viewer: boot.viewer, local, shared, presence, theme: theme(), backlinks: boot.backlinks, linkTitles: boot.linkTitles, sounds: soundsEnabled(), colours: boot.colours, keys: keysOn() });
+  post({ t: "init", viewer: boot.viewer, local, shared, presence, theme: theme(), backlinks: boot.backlinks, linkTitles: boot.linkTitles, feeds: boot.feeds, sounds: soundsEnabled(), colours: boot.colours, keys: keysOn() });
   // A link to a section (/a/<id>#<section>) scrolls there once the page has rendered.
   const section = sectionOf(location.hash);
   if (section) post({ t: "scroll", target: section });

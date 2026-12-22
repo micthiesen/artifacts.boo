@@ -5,9 +5,9 @@ import * as React from "react";
 import { useSyncExternalStore } from "react";
 import * as store from "../store.ts";
 import { useSharedMap, useViewer } from "../hooks.ts";
-import { cn, displayName, humanize, slugify } from "./utils.ts";
+import { cn, displayName, humanize, slugify, useNow } from "./utils.ts";
 import { formatValue, useRows } from "./table.tsx";
-import { ChevronRight } from "./icons.ts";
+import { ChevronRight, TriangleAlert } from "./icons.ts";
 import { moveAfterRender, useArrivals } from "../feedback.ts";
 import { relativeTime } from "../../shared/time.ts";
 
@@ -226,6 +226,50 @@ export function LinkedFrom() {
         ))}
       </ul>
     </footer>
+  );
+}
+
+// A file an <AsOf data="…"> already stamps isn't announced a second time.
+const stamps = new Map<string, number>();
+let stampsVersion = 0;
+const stampListeners = new Set<() => void>();
+const onStamps = (cb: () => void) => (stampListeners.add(cb), () => stampListeners.delete(cb));
+export function useStamped(path: string | null) {
+  React.useLayoutEffect(() => {
+    if (!path) return;
+    const add = (n: number) => {
+      stamps.set(path, (stamps.get(path) ?? 0) + n);
+      stampsVersion++;
+      for (const cb of stampListeners) cb();
+    };
+    add(1);
+    return () => add(-1);
+  }, [path]);
+}
+
+/**
+ * A markdown page's live data (artifact_source): how old it is, quietly at the end of the page, or a warning above
+ * everything (`stopped`) once it has stopped arriving, since the numbers below it look the same either way.
+ */
+export function LiveData({ stopped = false }: { stopped?: boolean }) {
+  useSyncExternalStore(store.subscribe, store.getFeeds);
+  useSyncExternalStore(onStamps, () => stampsVersion);
+  useNow(60_000);
+  const shown = store.getFeeds().filter((f) => !stamps.get(f.path) && Boolean(f.stopped) === stopped);
+  if (!shown.length) return null;
+  // One line for the page: the oldest file is the one that limits what a reader can trust.
+  const oldest = shown.some((f) => !f.at) ? null : shown.map((f) => f.at!).sort()[0]!;
+  const when = oldest && (
+    <time dateTime={oldest} className="tabular-nums">
+      {relativeTime(oldest)}
+    </time>
+  );
+  if (!stopped) return <p className="mt-10 mb-0 text-[13px] text-muted-foreground">{when ? <>Live data, updated {when}</> : "Live data hasn't arrived yet"}</p>;
+  return (
+    <p role="status" className="mt-0 mb-6 flex items-start gap-2 rounded-lg border border-caution/40 bg-caution/10 px-3 py-2 text-[14px] text-foreground/90">
+      <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-caution" />
+      <span>{when ? <>This page's live data has stopped updating. Last updated {when}.</> : "This page's live data isn't arriving, so what you see may be missing or out of date."}</span>
+    </p>
   );
 }
 

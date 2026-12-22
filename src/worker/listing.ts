@@ -7,7 +7,7 @@
 export const PAGE_SIZE = 50;
 export const QUERY_MAX = 100;
 
-type Listable = { id: string; title: string; description: string; archivedAt: string | null; pinnedAt?: string };
+type Listable = { id: string; title: string; description: string; archivedAt: string | null; pinnedAt?: string; role?: string; recheck?: string };
 
 export type Listing<T> = {
   rows: T[];
@@ -18,8 +18,15 @@ export type Listing<T> = {
   /** All active and archived artifacts, ignoring the search: for the archived link and empty states. */
   activeCount: number;
   archivedCount: number;
+  /** Active artifacts you manage whose recheck day has come, ignoring the search. */
+  dueCount: number;
   q: string;
 };
+
+/** Whether an active page you manage says it should have been checked again by `today` (YYYY-MM-DD). Someone it's only shared with can't recheck it. */
+export function isDue(a: Pick<Listable, "archivedAt" | "role" | "recheck">, today: string): boolean {
+  return !a.archivedAt && a.role === "owner" && a.recheck !== undefined && a.recheck <= today;
+}
 
 /** The query's words, lowercased, at most a handful. */
 export function queryWords(q: string): string[] {
@@ -42,13 +49,16 @@ export function cleanQuery(q: unknown): string {
   return typeof q === "string" ? q.trim().replace(/\s+/g, " ").slice(0, QUERY_MAX) : "";
 }
 
-export function listing<T extends Listable>(all: T[], opts: { archived: boolean; q?: unknown; page?: unknown; size?: number; clamp?: boolean; inContent?: InContent }): Listing<T> {
+export function listing<T extends Listable>(all: T[], opts: { archived: boolean; q?: unknown; page?: unknown; size?: number; clamp?: boolean; due?: boolean; today?: string; inContent?: InContent }): Listing<T> {
   const q = cleanQuery(opts.q);
   const size = opts.size ?? PAGE_SIZE;
+  const today = opts.today ?? new Date().toISOString().slice(0, 10);
   const archivedCount = all.filter((a) => a.archivedAt).length;
-  const view = all.filter((a) => Boolean(a.archivedAt) === opts.archived && matches(a, q, opts.inContent));
+  const view = all.filter((a) => Boolean(a.archivedAt) === opts.archived && (!opts.due || isDue(a, today)) && matches(a, q, opts.inContent));
   // Archived: most recently archived first. Active: as listed (pins, then newest update).
   if (opts.archived) view.sort((a, b) => b.archivedAt!.localeCompare(a.archivedAt!));
+  // Due: longest overdue first.
+  if (opts.due) view.sort((a, b) => a.recheck!.localeCompare(b.recheck!));
   const pages = Math.max(1, Math.ceil(view.length / size));
   const asked = Number(opts.page);
   // People get the last page for a page past the end; agents paging along get an empty one, so they stop.
@@ -60,6 +70,7 @@ export function listing<T extends Listable>(all: T[], opts: { archived: boolean;
     pages,
     activeCount: all.length - archivedCount,
     archivedCount,
+    dueCount: all.filter((a) => isDue(a, today)).length,
     q,
   };
 }

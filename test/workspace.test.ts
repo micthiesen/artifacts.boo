@@ -320,3 +320,43 @@ test("a live source can create its data file", async () => {
   }
   expect(JSON.parse(h.hub.files(id)["data/live.json"])).toEqual({ ok: 1 });
 });
+
+test("a page's earliest recheck day follows its files, and the backfill finds the ones already saved", async () => {
+  const id = await make();
+  const listed = () => h.hub.list(MEMBER).find((a) => a.id === id)!.recheck;
+  expect(listed()).toBeUndefined();
+  const stamped = '# T\n\n<AsOf checked="2026-10-01" next="2026-12-01" />\n\n<AsOf checked="2026-10-01" next="2026-11-15" scope="prices" />\n';
+  expect((await h.hub.writeFiles(id, { "index.mdx": stamped })).ok).toBe(true);
+  expect(listed()).toBe("2026-11-15");
+  expect(h.hub.listPage(MEMBER, { due: true, today: "2026-11-14" }).rows).toEqual([]);
+  expect(h.hub.listPage(MEMBER, { due: true, today: "2026-11-15" }).rows.map((r) => r.id)).toEqual([id]);
+  h.ctx.sqlStorage.exec(`DELETE FROM rechecks`);
+  h.ctx.sqlStorage.exec(`INSERT INTO settings (key, value) VALUES ('links_backfill', '') ON CONFLICT (key) DO UPDATE SET value = ''`);
+  (h.hub as unknown as { backfillLinks(): boolean }).backfillLinks();
+  expect(listed()).toBe("2026-11-15");
+  await h.hub.writeFiles(id, { "index.mdx": "# T\n" });
+  expect(listed()).toBeUndefined();
+});
+
+test("readers learn how old live data is and that it stopped, but not where it comes from or why", async () => {
+  const id = await make();
+  const feeds = async () => (await h.hub.openArtifact(id, MEMBER, false) as { feeds: unknown[] }).feeds;
+  h.hub.setSource(id, { path: "data/rows.json", url: "https://api.example.com/rows?key=abc", everyMinutes: 60 });
+  expect(await feeds()).toEqual([{ path: "data/rows.json", at: null, stopped: true }]);
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => Response.json([{ a: 9 }])) as unknown as typeof fetch;
+    await h.hub.setHostAllowed("api.example.com", true);
+    const [fresh] = (await feeds()) as { at: string; stopped?: boolean }[];
+    expect(fresh.stopped).toBeUndefined();
+    // One failed fetch is ordinary: the data keeps its age and nothing is raised.
+    globalThis.fetch = (async () => new Response("secret internals", { status: 500 })) as unknown as typeof fetch;
+    await h.hub.refreshSources({ id });
+    expect(await feeds()).toEqual([{ path: "data/rows.json", at: fresh.at }]);
+    const old = new Date(Date.now() - 3 * 3600_000).toISOString();
+    h.ctx.sqlStorage.exec(`UPDATE sources SET last_ok = ?`, old);
+    expect(await feeds()).toEqual([{ path: "data/rows.json", at: old, stopped: true }]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

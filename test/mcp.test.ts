@@ -294,3 +294,16 @@ test("artifact_create shows the page on a phone too, below the first screen", as
 test("artifact_guide topics are only its own keys", async () => {
   expect((await call(MIA, "artifact_guide", { topic: "constructor" })).error).toBe(true);
 });
+
+test("artifact_list with due returns only the caller's own pages whose recheck day has come", async () => {
+  const page = (next: string) => ({ "index.mdx": `# T\n\n<AsOf checked="2026-01-01" next="${next}" />\n` });
+  const late = (await call(MIA, "artifact_create", { title: "Late", files: page("2026-02-01") })).data.id as string;
+  await call(MIA, "artifact_create", { title: "Later", files: page("2999-01-01") });
+  await call(MIA, "artifact_share", { id: late, add: [{ email: "workspace", role: "view" }] });
+  const due = await call(MIA, "artifact_list", { due: true });
+  expect(due.data.artifacts.map((a: any) => [a.id, a.recheck, a.due])).toEqual([[late, "2026-02-01", true]]);
+  expect(due.text).toContain("due for a recheck since 2026-02-01");
+  expect((await call(OLU, "artifact_list", { due: true })).text).toContain("Nothing is due for a recheck.");
+  await call(MIA, "artifact_update", { id: late, archived: true });
+  expect((await call(MIA, "artifact_list", { due: true })).data.artifacts).toEqual([]);
+});

@@ -96,6 +96,9 @@ export type ConversationView = {
 /** One block of the page as Listen reads it; `i` names the element in the frame, `h` the heading it sits under. */
 export type SpeakUnit = { i: number; text: string; h?: string };
 
+/** A data file kept updated by artifact_source: when it last arrived (null: never), and whether it has stopped arriving. */
+export type Feed = { path: string; at: string | null; stopped?: boolean };
+
 /** Shell -> frame. */
 export type ShellMessage =
   | {
@@ -112,6 +115,8 @@ export type ShellMessage =
       backlinks?: Backlink[];
       /** Titles of the artifacts this one links to (that this viewer can open), by id, so links can read as titles. */
       linkTitles?: Record<string, string>;
+      /** How fresh the page's live data files are. */
+      feeds?: Feed[];
       /** The viewer turned Sounds on for this device. */
       sounds?: boolean;
       /** Members' stored avatar colours (palette indexes, src/shared/who.ts) by email. */
@@ -303,6 +308,7 @@ export type ShellBoot = {
   apex: string;
   backlinks?: Backlink[];
   linkTitles?: Record<string, string>;
+  feeds?: Feed[];
   /** The viewer is a member of this workspace (not just a guest). */
   member: boolean;
   /** The viewer is a workspace admin (approves live-data hosts). */

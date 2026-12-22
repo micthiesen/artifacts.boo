@@ -542,6 +542,27 @@ function recipeFiles(files: Record<string, string>, tag: string, fallback: strin
 }
 
 /**
+ * The earliest day a page says it needs checking again (YYYY-MM-DD), or null: the literal `next` of its <AsOf>s,
+ * and `next` in the data of its <Shortlist>s, which stamp the page the same way. A computed `next` isn't seen.
+ */
+export function recheckDay(files: Record<string, string>): string | null {
+  const days: string[] = [];
+  const add = (next: unknown) => {
+    if (typeof next === "string" && parseDay(next)) days.push(next.trim().slice(0, 10));
+  };
+  for (const attrs of kitTags(files, "AsOf")) add(literalProp(attrs, "next"));
+  for (const path of recipeFiles(files, "Shortlist", "shortlist.json")) {
+    if (!(path in files)) continue;
+    try {
+      add((JSON.parse(files[path]!) as { next?: unknown } | null)?.next);
+    } catch {
+      // Refused on save; nothing to read.
+    }
+  }
+  return days.sort()[0] ?? null;
+}
+
+/**
  * A <Shortlist> that recommends an option it doesn't list, cites nothing for one it keeps or carries an
  * impossible date would mislead the reader, so it isn't saved.
  */
@@ -691,7 +712,10 @@ function sourcesErrors(files: Record<string, string>, data: Record<string, JsonV
   // <AsOf checked="…">: the page would say "Checked in 3 days".
   for (const attrs of kitTags(files, "AsOf")) {
     const checked = literalProp(attrs, "checked");
-    if (!checked) continue;
+    if (!checked) {
+      if (!/(?<![\w-])(?:checked|data)=|\{\s*\.\.\./.test(attrs)) errors.push({ path: "", message: `<AsOf> needs checked="YYYY-MM-DD", or data="x.json" for a file artifact_source keeps updated` });
+      continue;
+    }
     const day = parseDay(checked);
     if (!day) errors.push({ path: "", message: `<AsOf checked="${checked}">: "checked" is an ISO date like 2026-10-28` });
     else if (checkedInFuture(day, new Date())) errors.push({ path: "", message: `<AsOf checked="${checked}"> is in the future: use the day it was actually checked` });

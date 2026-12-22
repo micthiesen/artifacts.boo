@@ -9,13 +9,18 @@ await setup();
 const guest = `guest-${slug}@example.com`;
 const long = "A deliberately long title that keeps going to see whether it wraps on a phone screen";
 const files = {
-  "index.mdx": `import Box from "./box";\n\n# ${long}\n\n<Summary>Wide things below.</Summary>\n\n<Approval id="go" title="${long}" approvers={["${guest}"]} />\n\n<Form id="f" fields={[{ name: "team", label: "Team", type: "select", options: ["${long}"] }]} />\n\n<Box />\n\n| Name | ${long} | Another quite long column heading (percent of total) |\n|---|---|---|\n| First | 1 | 2 |\n| Second | 3 | 4 |\n\n\`\`\`\n${long} ${long}\n\`\`\`\n\n<Decision id="d" question="${long}" options={["${long}", "No"]} decided={{ choice: "No", by: "${guest}", on: "2026-12-18", note: "${long}" }} />\n\n<Comments />\n`,
+  "index.mdx": `import Box from "./box";\n\n# ${long}\n\n<Summary>Wide things below.</Summary>\n\n<AsOf checked="2026-01-01" next="2026-02-01" scope="${long}" /> <AsOf data="stamped.json" scope="${long}" />\n\n<Approval id="go" title="${long}" approvers={["${guest}"]} />\n\n<Form id="f" fields={[{ name: "team", label: "Team", type: "select", options: ["${long}"] }]} />\n\n<Box />\n\n| Name | ${long} | Another quite long column heading (percent of total) |\n|---|---|---|\n| First | 1 | 2 |\n| Second | 3 | 4 |\n\n\`\`\`\n${long} ${long}\n\`\`\`\n\n<Decision id="d" question="${long}" options={["${long}", "No"]} decided={{ choice: "No", by: "${guest}", on: "2026-12-18", note: "${long}" }} />\n\n<Comments />\n`,
   // A scene whose title, description and label are all too long for a phone.
   "box.tsx": `import * as THREE from "three";\nimport { Scene } from "@a/ui";\nexport default () => <Scene title="${long}" description="${long}" build={({ scene, solid, label }) => { const box = solid(new THREE.BoxGeometry(3, 1, 1)); scene.add(box); label("${long}", box); }} />;\n`,
 };
 const created = await call("artifact_create", { title: long, description: long, files, share: [{ email: guest, role: "edit" }], notify: false });
 const id = created.structuredContent?.id as string;
 check("artifact for the layout check", Boolean(id), created);
+
+// Two live files from a host nobody has approved: one the page stamps itself, one that gets the page's own warning.
+for (const path of ["data/stamped.json", "data/live.json"]) await call("artifact_source", { id, path, url: "https://example.com/x.json" });
+const due = await call("artifact_list", { due: true });
+check("artifact_list with due finds the page past its recheck day", due.structuredContent?.artifacts?.some((a: any) => a.id === id && a.recheck === "2026-02-01"), due);
 
 const host = new URL(apex).hostname;
 const ownerApex = await cookieFor(owner, host);
@@ -55,6 +60,7 @@ const pages: [string, string, string | undefined][] = [
   ["help & feedback", `${apex}/support`, ownerApex],
   ["inbox", `${apex}/inbox`, ownerApex],
   ["artifact list", `${origin}/`, ownerHere],
+  ["due list", `${origin}/?due=1`, ownerHere],
   ["archived list", `${origin}/archived`, ownerHere],
   ["workspace settings", `${origin}/settings`, ownerHere],
   ["workspace notifications", `${origin}/me`, ownerHere],

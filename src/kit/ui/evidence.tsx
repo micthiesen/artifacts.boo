@@ -3,6 +3,7 @@
 // statement is. Their bodies are in evidence-impl.tsx, loaded the first time a page uses one.
 import * as React from "react";
 import { ErrorBoundary } from "./error.tsx";
+import { useStamped } from "./page-extras.tsx";
 import { Skeleton } from "./primitives.tsx";
 import type { Source, SourceKind } from "../../shared/sources.ts";
 export type { Source, SourceKind };
@@ -60,13 +61,22 @@ export function Cite(props: { id: string; data?: string }) {
   );
 }
 
+/** A data file as artifact_source names it: "prices.json" is data/prices.json. */
+export function feedPath(data: string): string {
+  const file = data.trim().replace(/^\.?\//, "");
+  return file.startsWith("data/") ? file : `data/${file}`;
+}
+
 /**
  * "Checked 3 days ago · Oct 25, 2026 · prices": when something on the page was last checked. Once `next` has
- * come it says "Due for a recheck" in the caution colour, with a sign.
+ * come it says "Due for a recheck" in the caution colour, with a sign. With `data` instead of `checked` it says
+ * when that live file (artifact_source) last arrived, and warns once it has stopped.
  */
-export function AsOf(props: { checked: string; next?: string; scope?: React.ReactNode; className?: string }) {
+export function AsOf(props: { checked?: string; data?: string; next?: string; scope?: React.ReactNode; className?: string }) {
+  // Here rather than in the lazy body, so the page's own live data line doesn't show until the stamp has loaded.
+  useStamped(props.data ? feedPath(props.data) : null);
   return (
-    <Inline fallback={<span className="text-[13px] text-muted-foreground tabular-nums">Checked {props.checked}</span>}>
+    <Inline fallback={<span className="text-[13px] text-muted-foreground tabular-nums">{props.checked ? `Checked ${props.checked}` : "Live data"}</span>}>
       <AsOfImpl {...props} />
     </Inline>
   );
