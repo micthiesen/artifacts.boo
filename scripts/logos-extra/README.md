@@ -10,4 +10,6 @@ dark-theme treatment itself. The marks are trademarks of their owners.
 | render | render_black.svg, viewBox cropped to the mark (svgl pads it to half the canvas) |
 | replicate | replicate_light.svg (svgl at 69f2cee) |
 | shadcn | shadcn-ui.svg |
+| tanstack | tanstack_light.svg (svgl at 69f2cee) |
 | turso | turso-light.svg |
+| xai | xai_light.svg (svgl at 69f2cee), viewBox cropped to the mark |

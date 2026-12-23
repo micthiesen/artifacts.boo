@@ -52,7 +52,7 @@ Diagrams (Mermaid; the only way to draw anything that isn't a `Chart`)
 - Any other fenced code block gets a Copy button. Put text meant to be pasted somewhere (a command, a prompt, a config value, a message to send) in a fence, one fence per thing to paste, instead of building a copy button.
 
 <!-- topic: scene -->
-Scenes (three.js r187; the only way to draw in 3D, and only for things with a shape in space)
+Scenes (three.js r188; the only way to draw in 3D, and only for things with a shape in space)
 - `Scene({title, description, build, deps?, steps?, view?: "angle"|"front"|"side"|"top", height?: 320})`: a card with a picture the reader can turn (a mouse drags it; on a phone a tap first, so a finger still scrolls the page), buttons for the four sides, zoom, and the description shown underneath. `title` and `description` are required (a save refuses a Scene without them): the description says what is there and what to notice, for someone who can't see or turn it, and Listen reads it.
 - `build({scene, solid, label, colors, step})` adds plain three.js objects to `scene`. It runs once, and again when a value in `deps` changes or the reader moves to another step (the render check runs it for every step), so it builds from its inputs alone and keeps nothing between runs. y is up; any unit works, because the camera frames whatever you build.
   - `solid(geometry, color?)` returns a matte mesh with its edges drawn, which is the kit's look: set its `position` and `scene.add` it. Your own meshes, lines, points and materials work too.

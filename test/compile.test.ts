@@ -316,13 +316,13 @@ test("what a page only says about three.js sets nothing off: prose, strings, com
 test("real uses are still caught beside text that mentions them", async () => {
   // An apostrophe in one template and one in another used to pair up and hide the code between them.
   const hidden = await messages(sceneApp("const a = `it's`; const b = THREE.Geometry; const c = `it's`;\n" + SCENE_OK));
-  expect(hidden).toEqual(["THREE.Geometry doesn't exist in three.js r187."]);
+  expect(hidden).toEqual(["THREE.Geometry doesn't exist in three.js r188."]);
   const inTemplate = await messages(sceneApp("const s = `${new THREE.WebGLRenderer()} and ${THREE.Geometri}`;\n" + SCENE_OK));
   expect(inTemplate.some((m) => m.includes("THREE.Geometri doesn't exist"))).toBe(true);
   expect(inTemplate.some((m) => m.includes("owns the renderer"))).toBe(true);
   // Names taken out of the namespace are held to it too.
   const taken = await messages(sceneApp("const { Mesh, Geometry, BoxGeometry: Box } = THREE;\n" + SCENE_OK));
-  expect(taken).toEqual(["THREE.Geometry doesn't exist in three.js r187."]);
+  expect(taken).toEqual(["THREE.Geometry doesn't exist in three.js r188."]);
   // three's own loader is named; three has no default export.
   expect((await messages(sceneApp("new THREE.ObjectLoader();\n" + SCENE_OK)))[0]).toStartWith("ObjectLoader fetches files");
   const whole = await messages(sceneApp(SCENE_OK.replace(/THREE/g, "T3"), 'import T3 from "three";\nimport { Scene } from "@a/ui";'));
