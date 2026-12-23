@@ -14,7 +14,7 @@ import kitExports from "./kit-exports.json";
 import { remarkBlockIds, type BlockInfo } from "./blocks.ts";
 import { logoErrors, logoHints } from "./logos.ts";
 import { checkMermaid, mermaidNodeIds, mermaidWidth, remarkMermaid, type MermaidBlock } from "./mermaid.ts";
-import { checkChangeGuide, mapKind } from "../shared/change-guide.ts";
+import { checkChangeGuide, guideWarnings, mapKind, type ChangeGuideData } from "../shared/change-guide.ts";
 import { checkedInFuture, checkSources, parseDay } from "../shared/sources.ts";
 import { checkShortlist } from "../shared/shortlist.ts";
 import { checkFindings, findingsQuadrant, rankFindings, type FindingsData } from "../shared/findings.ts";
@@ -473,7 +473,8 @@ export async function buildArtifact(files: Record<string, string>): Promise<{ bu
     return { errors: [{ path: "", message: `stylesheet: ${(err as Error).message}` }] };
   }
   const code = Object.fromEntries(paths.filter((p) => !p.startsWith("data/")).map((p) => [p, files[p]]));
-  const warnings = [...phoneWidthWarnings(candidates, code), ...dataWarnings(code, data), ...sources.warnings, ...logoHints(code)];
+  const guides = [...recipeFiles(files, "ChangeGuide", "guide.json")].flatMap((path) => guideWarnings(data[path] as unknown as ChangeGuideData).map((m) => `${path}: ${m}`));
+  const warnings = [...phoneWidthWarnings(candidates, code), ...dataWarnings(code, data), ...guides, ...sources.warnings, ...logoHints(code)];
   return { build: { entry: ART_PREFIX + entries[0], imports, css, data, blocks, stamp: BUILD_STAMP }, errors: [], ...(warnings.length ? { warnings } : {}) };
 }
 
@@ -539,6 +540,18 @@ function recipeFiles(files: Record<string, string>, tag: string, fallback: strin
     if (name) named.add(dataPath(name));
   }
   return named;
+}
+
+/** What the page's Summaries say, as written, or null when it has none, or one filled from data or code. */
+export function summaryText(files: Record<string, string>): string | null {
+  const pages = Object.entries(files).filter(([path]) => /\.(mdx|tsx|jsx)$/.test(path)).map(([, source]) => source.replace(/^(```|~~~)[\s\S]*?^\1/gm, ""));
+  const all = pages.join("\n").match(/<Summary\b[\s\S]*?<\/Summary>/g)?.join("\n");
+  return all && !all.includes("{") ? all : null;
+}
+
+/** How many Decisions on the page still wait for an answer: not recorded from chat (`decided`), nor given on the page. */
+export function openDecisions(files: Record<string, string>, state: Record<string, unknown>): number {
+  return kitTags(files, "Decision").filter((attrs) => !/(?<![\w-])decided=/.test(attrs) && !state[`decide/${literalProp(attrs, "id")}`]).length;
 }
 
 /**
@@ -828,7 +841,9 @@ export function dataWarnings(code: Record<string, string>, data: Record<string, 
 
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const DATE_AT_START = new RegExp(`^(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|${MONTH}\\s+\\d{1,2})\\b`, "i");
-const CHECKED_DATE = new RegExp(`\\b(?:last checked|checked on)\\s+(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}\\b|${MONTH}\\s+\\d{1,2}\\b)`, "i");
+const CHECKED_DATE = new RegExp(`(?:\\b(?:last checked|checked on)|^[\\s>*_]*checked):?[*_]*\\s+(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}\\b|${MONTH}\\s+\\d{1,2}\\b)`, "im");
+
+const DECIDED_TEXT = new RegExp(`\\bdescription=\\{?["'\`]\\s*(?:(?:decided|answered|resolved)\\b|done(?::|\\s+(?:on\\s+)?(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\s+${MONTH}\\b|${MONTH}\\s+\\d)))`, "i");
 
 /** Log-shaped headings, hand-written freshness lines and phone-hostile tables in the page's prose and tags. */
 function pageProseWarnings(code: Record<string, string>, data: Record<string, JsonValue>): string[] {
@@ -847,14 +862,19 @@ function pageProseWarnings(code: Record<string, string>, data: Record<string, Js
   }
   if (!/<AsOf\b/.test(all)) {
     const m = CHECKED_DATE.exec(mdx);
-    if (m) out.push(`"${m[0]}" is a hand-written freshness line: use <AsOf checked="YYYY-MM-DD" next="…"> so it ages on its own`);
+    if (m) out.push(`"${m[0].trim()}" is a hand-written freshness line: use <AsOf checked="YYYY-MM-DD" next="…"> so it ages on its own`);
+  }
+  // Plain Markdown can't hold an AsOf, so a page kept up that way never says it's due (artifact_list due).
+  const plain = CHECKED_DATE.exec((code["index.md"] ?? "").replace(/^(```|~~~)[\s\S]*?^\1/gm, ""));
+  if (plain) {
+    out.push(`"${plain[0].trim()}" is a hand-written freshness line, and index.md can't hold an <AsOf>: a page that is checked again is index.mdx, with <AsOf checked="YYYY-MM-DD" next="…"> and a <Log>`);
   }
   // Props that do nothing still save, and the page then says something else than its author meant.
   if (kitTags(code, "Callout").some((attrs) => /(?<![\w-])(?:type|variant|kind)=/.test(attrs) && !/(?<![\w-])tone=/.test(attrs))) {
     out.push(`<Callout> takes tone ("info", "success", "warning" or "danger"), not type or variant: without it this one shows as info`);
   }
   // An answer given in chat and typed into the question: the page then reads decided and open at once.
-  if (kitTags(code, "Decision").some((attrs) => /\bdescription=\{?["'`]\s*(?:decided|answered|resolved)\b/i.test(attrs))) {
+  if (kitTags(code, "Decision").some((attrs) => DECIDED_TEXT.test(attrs))) {
     out.push(`A <Decision> whose description says it was decided still shows as open. Record an answer they gave you with decided={{ choice, by, on: "YYYY-MM-DD", note? }}, or ask them to answer on the page`);
   }
   for (const attrs of kitTags(code, "Table")) {

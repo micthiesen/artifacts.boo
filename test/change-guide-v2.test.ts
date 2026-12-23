@@ -2,7 +2,7 @@
 // valid, and the file lists fold mirrored copies, group by directory and keep a file name when cut short.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { checkChangeGuide, fileCount, foldMirrors, groupFiles, mapKind, mapSteps, proofStatus, slug, splitPath, superseded, takeLines } from "../src/shared/change-guide.ts";
+import { checkChangeGuide, fileCount, foldMirrors, groupFiles, guideWarnings, mapKind, mapSteps, proofStatus, slug, splitPath, superseded, takeLines } from "../src/shared/change-guide.ts";
 
 const recipe = readFileSync("docs/guides/change.md", "utf8");
 const example = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(recipe)![1]);
@@ -169,6 +169,13 @@ test("a run superseded by the same check at the head folds away; red-first runs 
     { check: "e2e", ran: false },
   ];
   expect([...superseded(proof, "new")]).toEqual([1]);
+});
+
+test("a step of only tests or docs is pointed out, unless the whole change is", () => {
+  const guide = (paths: string[][]) => ({ ...example, stops: paths.map((files, i) => ({ title: `S${i}`, why: "w", files })), files: paths.flat().map((path) => ({ path })) }) as never;
+  expect(guideWarnings(guide([["src/a.ts", "test/a.test.ts"], ["test/b.test.ts", "README.md"]]))).toEqual([expect.stringContaining('step 2 ("S1")')]);
+  expect(guideWarnings(guide([["src/a.ts"], ["src/latest.ts"], ["skills/x/SKILL.md"]]))).toEqual([]);
+  expect(guideWarnings(guide([["docs/a.md"], ["docs/b.md"]]))).toEqual([]);
 });
 
 test("a big change can list folders, which count their files; a guide may have no map", () => {

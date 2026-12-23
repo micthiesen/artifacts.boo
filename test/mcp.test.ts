@@ -244,6 +244,15 @@ test("big reads come back a page at a time and say how to get the rest", async (
   expect(set.text).not.toContain("k/001");
 });
 
+test("sharing a page that asks for a Decision with someone who can only read says they can't answer", async () => {
+  const asks = { "index.mdx": '# Plan\n\n<Decision id="go" question="Go?" options={["Yes", "No"]} />\n' };
+  const id = (await call(MIA, "artifact_create", { title: "Plan", files: asks })).data.id as string;
+  expect((await call(MIA, "artifact_share", { id, add: [{ email: OLU, role: "view" }], notify: false })).text).toContain("can read but not answer");
+  expect((await call(MIA, "artifact_share", { id, add: [{ email: OLU, role: "edit" }], notify: false })).text).not.toContain("can read but not answer");
+  h.hub.setState(id, { "decide/go": { choice: "Yes" } }, MIA, undefined, { role: "owner" });
+  expect((await call(MIA, "artifact_share", { id, add: [{ email: OLU, role: "view" }], notify: false })).text).not.toContain("can read but not answer");
+});
+
 test("share rejects malformed entries with a message, not a crash", async () => {
   const id = (await call(MIA, "artifact_create", { title: "x", files })).data.id as string;
   const bad = await call(MIA, "artifact_share", { id, add: ["olu@corp.com"] });

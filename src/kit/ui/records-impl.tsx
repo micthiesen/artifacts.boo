@@ -1,6 +1,7 @@
 // The bodies of <Log>, <Record> and <Figure>. Loaded lazily, as one file; only pages with one of them download it.
 import * as React from "react";
 import { useSyncExternalStore } from "react";
+import { holdCheck } from "../check.ts";
 import * as store from "../store.ts";
 import { Dialog, DialogContent, DialogTitle } from "./controls.tsx";
 import { Check, OctagonAlert, TriangleAlert } from "./icons.ts";
@@ -42,11 +43,14 @@ const time = (date: string) => {
 /** The entries newest first; undated ones last, in file order. */
 export function sortLog(entries: unknown): LogEntry[] {
   if (!Array.isArray(entries)) throw new Error("A Log's data is an array of { date, title, body?, tone?, tags? }");
-  return entries
+  const list = entries
     .filter((e): e is LogEntry => e !== null && typeof e === "object" && typeof (e as LogEntry).title === "string")
-    .map((e, i) => ({ e, i, t: time(String(e.date ?? "")) }))
-    .sort((a, b) => b.t - a.t || a.i - b.i)
-    .map(({ e }) => e);
+    .map((e, i) => ({ e, i, t: time(String(e.date ?? "")) }));
+  // Entries of one day come out latest first too: agents append, so later in the file is later in the day,
+  // unless the file's own dates run newest first. Undated entries keep the file's order.
+  const dated = list.filter((x) => Number.isFinite(x.t));
+  const appended = !(dated.length && dated[0]!.t > dated[dated.length - 1]!.t);
+  return list.sort((a, b) => (a.t === b.t ? (appended && Number.isFinite(a.t) ? b.i - a.i : a.i - b.i) : b.t - a.t)).map(({ e }) => e);
 }
 
 function formatDate(date: string): string {
@@ -164,6 +168,22 @@ export function FigureImpl({ src, alt, caption, credit, creditUrl, className }: 
   useSyncExternalStore(store.subscribe, store.getBoot);
   const url = store.assetUrl(src);
   const [open, setOpen] = React.useState(false);
+  const checking = store.getBoot()?.check === true;
+  const img = React.useRef<HTMLImageElement>(null);
+  // A picture of the whole page never scrolls, so a lazy image far down would be blank in it: the render check
+  // loads images at once and waits for them, though not for long.
+  React.useLayoutEffect(() => {
+    const el = img.current;
+    if (!checking || !el || el.complete) return;
+    const letGo = holdCheck();
+    const timer = setTimeout(letGo, 5000);
+    el.addEventListener("load", letGo);
+    el.addEventListener("error", letGo);
+    return () => {
+      clearTimeout(timer);
+      letGo();
+    };
+  }, [checking, url]);
   return (
     <figure className={cn("my-6 max-w-full", className)}>
       <button
@@ -173,7 +193,7 @@ export function FigureImpl({ src, alt, caption, credit, creditUrl, className }: 
         aria-label={`Enlarge image: ${alt}`}
         className="block max-w-full cursor-zoom-in rounded-lg outline-none focus-visible:focus-halo"
       >
-        <img src={url} alt={alt} loading="lazy" decoding="async" className="block h-auto max-w-full rounded-lg border border-border" />
+        <img ref={img} src={url} alt={alt} loading={checking ? "eager" : "lazy"} decoding="async" className="block h-auto max-w-full rounded-lg border border-border" />
       </button>
       {(caption || credit) && (
         <figcaption className="mt-2 text-[14px] leading-snug text-muted-foreground">

@@ -52,6 +52,10 @@ progress is a data patch, not a rewrite.
   saying what changed and who asked, and pass a `note` on the save.
 - **New open questions are Decisions**, placed above "What people see" until
   answered, then moved down with the rest.
+- **A new session starts here.** What the next agent needs (where the work
+  stands, what isn't committed, limits you hit, a prompt to paste) is a
+  "Pick this up" section after the Summary, rewritten each time, not a second
+  handoff page that repeats the answers and goes stale.
 - **A page edit and its log entry go in one save**: `artifact_edit` with
   `patches` for `data/log.json` and `data/tasks.json`.
 

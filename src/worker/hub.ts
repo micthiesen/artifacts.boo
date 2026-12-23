@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PALETTE } from "../shared/who.ts";
 import { retireSignalBlobs } from "./restyle.ts";
-import { BUILD_STAMP, buildArtifact, recheckDay, type Build, type CompileError } from "./compile.ts";
+import { BUILD_STAMP, buildArtifact, recheckDay, summaryText, type Build, type CompileError } from "./compile.ts";
 import { CHECK_LOGIC, isDefaultView, renderCheck, type CheckEnv, type CheckOutcome, type CheckView, type RenderCheck } from "./check.ts";
 import { domainOf, isValidPrincipal, sharePrincipal, WORKSPACE_PRINCIPAL } from "./principal.ts";
 import { applyJsonPatch, applyTextEdits, EditError, grepFiles, type JsonPatchOp, type TextEdit } from "./edit.ts";
@@ -4296,6 +4296,7 @@ export class Workspace extends DurableObject {
     });
     if (baseVersion !== undefined && baseVersion !== current) return stale(current, baseVersion);
     const files = this.files(id);
+    const summary = summaryText(files);
     const before = Object.values(files).reduce((n, t) => n + t.length, 0);
     try {
       mutate(files);
@@ -4310,6 +4311,13 @@ export class Workspace extends DurableObject {
     }
     const { build, errors, warnings = [] } = await buildArtifact(files);
     if (!build) return { ok: false, version: current, errors };
+    // An answer given on the version this save replaces, under a Summary that still says what it said before it.
+    const answered = summary !== null && summaryText(files) === summary ? this.answeredAt(id, current) : [];
+    if (answered.length) {
+      warnings.push(
+        `${answered.map((d) => `Decision "${d}"`).join(", ")} ${answered.length > 1 ? "were" : "was"} answered since the last save, and the Summary hasn't changed: read ${answered.length > 1 ? "the answers" : "the answer"} (artifact_state), then make the Summary, and the title if it still asks, say what was decided and where the work stands`,
+      );
+    }
     const hashes = await hashFiles(files);
     const next = current + 1;
     const now = new Date().toISOString();
@@ -4353,6 +4361,15 @@ export class Workspace extends DurableObject {
     this.notifyUpdate(id, actor, next, note, opts.origin, opts.onBehalf);
     this.notifyStale(id, actor, current, next, note, opts.origin, opts.onBehalf);
     return { ok: true, id, version: next, files: Object.keys(files).sort(), ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** The Decisions answered by someone looking at this version. */
+  private answeredAt(id: string, version: number): string[] {
+    return this.sql
+      .exec(`SELECT key, value FROM state WHERE artifact_id = ? AND substr(key, 1, 7) = 'decide/'`, id)
+      .toArray()
+      .filter((r) => (JSON.parse(r.value as string) as { version?: number } | null)?.version === version)
+      .map((r) => (r.key as string).slice("decide/".length));
   }
 
   private commitFiles(id: string, version: number, files: Record<string, string>, hashes: Record<string, string>, build: Build, note: string, now: string) {

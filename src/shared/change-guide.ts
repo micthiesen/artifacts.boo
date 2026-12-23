@@ -409,6 +409,18 @@ export function superseded(proof: GuideProof[], head: string): Set<number> {
   return out;
 }
 
+// Not every .md: a skill, a prompt or a post is the change itself.
+const PROOF_OR_DOCS = /(?:^|\/)(?:tests?|__tests__|e2e|docs?)\/|\.(?:test|spec)\.[a-z]+$|(?:^|\/)(?:README|CHANGELOG)[^/]*$/;
+
+/** What saves but reads worse than it should: told to the agent, never shown to a reader. */
+export function guideWarnings(g: ChangeGuideData): string[] {
+  // A change that is only tests or docs has nowhere else to put them.
+  if (g.files.every((f) => PROOF_OR_DOCS.test(f.path))) return [];
+  return g.stops.flatMap((s, i) =>
+    s.files.length && s.files.every((f) => PROOF_OR_DOCS.test(f)) ? [`step ${i + 1} ("${s.title}") is only tests or docs: move them to the step whose code or behaviour they cover, and drop this one`] : [],
+  );
+}
+
 /**
  * The guide's stepped map: one step per stop that has a `focus`, and which step each such stop is. One step is
  * no walk-through ("All 1 steps"), so a guide with fewer than two shows its map whole.

@@ -57,11 +57,13 @@ function PlainPre({ className, ...p }: P<"pre">) {
     timer.current = setTimeout(() => setState("idle"), 2000);
   }
   return (
-    <div className="relative my-6">
+    // The button has space of its own, above the code on a phone and beside it on wider screens, so it never
+    // covers a long line as that scrolls.
+    <div className="relative my-6 rounded-lg border border-border bg-black/25 max-sm:pt-8">
       <pre
         ref={pre}
         className={cn(
-          "overflow-x-auto rounded-lg border border-border bg-black/25 py-3.5 pr-18 pl-4 font-mono text-[13px] leading-relaxed text-foreground/[0.92] [&_code]:border-0 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[inherit] [&_code]:break-normal",
+          "overflow-x-auto rounded-lg px-4 py-3.5 font-mono max-sm:pt-1.5 sm:mr-18 text-[13px] leading-relaxed text-foreground/[0.92] [&_code]:border-0 [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[inherit] [&_code]:break-normal",
           className,
         )}
         {...p}

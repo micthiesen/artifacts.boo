@@ -238,7 +238,10 @@ export function decorate(root: HTMLElement, code: string, focus: Set<string> | n
       sign.setAttribute("class", "art-sign");
       sign.setAttribute("aria-hidden", "true");
       sign.textContent = `${SIGN[m]} `;
-      label.insertBefore(sign, label.firstChild);
+      // A wrapped label is a tspan per line, each placed on its own: the sign goes inside the first, or it would
+      // sit in the middle, over the words.
+      const line = label.querySelector("tspan") ?? label;
+      line.insertBefore(sign, line.firstChild);
     }
   }
   for (const c of svg.querySelectorAll<SVGGElement>("g.pele-cluster[data-id], g.pele-cluster-title[data-id]")) {

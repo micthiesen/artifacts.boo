@@ -12,7 +12,7 @@
  },
  "before": "A failed send still showed a delivered check.",
  "after": "Only sent messages show it.",
- "map": "flowchart TD\n  S([Send]) --> F{Failed?}\n  F -- yes --> X[Hide check]:::added\n  F -- no --> C[Show check]",
+ "map": "flowchart TD\n  S([Send]) --> F{Failed?}\n  F -- yes --> X[Hide the check beside the message until it is sent]:::added\n  F -- no --> C[Show check]",
  "stops": [
   {
    "title": "Failed sends hide the check",

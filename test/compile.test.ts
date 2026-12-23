@@ -236,10 +236,20 @@ test("save warnings for dated headings, hand-written freshness and wide tables",
   expect(fresh('<AsOf checked="2026-10-29" />\nLast checked 24 October')).toEqual([]);
   expect(fresh("As of now we agree. `as of May 5`")).toEqual([]);
 
+  expect(fresh("**Checked:** 2026-12-22. Next check Friday.")).toHaveLength(1);
+  expect(fresh("- checked 3 May: fine\n\nWe checked 12 May bookings.")).toEqual([]);
+  // Plain Markdown is told to become a page that can hold one.
+  const plain = dataWarnings({ "index.md": "# Watch\n\nChecked 2026-12-22. Next check 2026-12-29." }, {});
+  expect(plain.some((w) => w.includes("index.md can't hold"))).toBe(true);
+  expect(dataWarnings({ "index.md": "# Notes\n\nNothing dated." }, {})).toEqual([]);
+
   const says = (s: string, part: string) => dataWarnings({ "index.mdx": s }, {}).some((w) => w.includes(part));
   expect(says('<Callout type="warning">Careful</Callout>', "takes tone")).toBe(true);
   expect(says('<Callout tone="warning">Careful</Callout>', "takes tone")).toBe(false);
   expect(says('<Decision id="a" question="Ship?" options={["Yes", "No"]} description="Decided 3 May in chat: yes" />', "still shows as open")).toBe(true);
+  expect(says('<Decision id="a" question="Ship?" options={["Yes", "No"]} description="Done 3 May" />', "still shows as open")).toBe(true);
+  expect(says('<Decision id="a" question="Ship?" options={["Yes", "No"]} description="Done, or keep going?" />', "still shows as open")).toBe(false);
+  expect(says('<Decision id="a" question="Ship?" options={["Yes", "No"]} description="Done on the server this is dearer" />', "still shows as open")).toBe(false);
   expect(says('<Decision id="a" question="Ship?" options={["Yes", "No"]} description="Deciding this unblocks the build" />', "still shows as open")).toBe(false);
 
   const rows = Array.from({ length: 40 }, (_, i) => ({ a: i, b: "x", c: "y", d: "z" }));

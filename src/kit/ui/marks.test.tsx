@@ -46,6 +46,17 @@ test("marked nodes carry their sign, and edges into new or removed nodes follow 
   expect(root.querySelectorAll(`g.pele-node[data-id="old_path"] .art-sign`).length).toBe(1);
 });
 
+test("the sign goes on the first line of a wrapped label, not over it", () => {
+  const wrapped = `flowchart TD\n  a[A label long enough that it has to wrap onto a second line somewhere]:::added --> b[B]`;
+  const root = document.createElement("div");
+  root.innerHTML = render(wrapped).svg;
+  const lines = () => [...root.querySelectorAll('g.pele-node[data-id="a"] text > tspan')];
+  expect(lines().length).toBeGreaterThan(1);
+  decorate(root, wrapped, null);
+  expect(lines()[0]!.querySelector(".art-sign")?.textContent).toBe("+ ");
+  expect(root.querySelector('g.pele-node[data-id="a"] text > .art-sign')).toBeNull();
+});
+
 test("a focus dims everything it doesn't name", () => {
   const root = mount();
   decorate(root, code, new Set(["new_path", "screen"]));

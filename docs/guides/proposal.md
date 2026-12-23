@@ -65,6 +65,8 @@ Once answers are in, the page becomes the record of what was decided:
   `"spec"` and rewrite it in place.
 - Rewrite the `Summary` to say what was decided and where the work stands.
   Never add a Callout on top that contradicts the Summary below it.
+- Once it ships, the body says what was built: fold the plan and the options
+  not taken into `<details>`, and redraw a diagram that shows the plan.
 - Record progress in a `<Log>` over `data/log.json` ("Built in one PR",
   "Shipped: 3.8 s to 1.1 s"), appending with `artifact_patch_data`.
 - Replace projected numbers with measured ones when you have them.

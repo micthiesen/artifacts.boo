@@ -9,6 +9,7 @@ const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const store = await import("../store.ts");
+const { checkHeld } = await import("../check.ts");
 const { Log, Record, Figure } = await import("./records.tsx");
 const { sortLog, recordItems } = await import("./records-impl.tsx");
 
@@ -52,6 +53,15 @@ test("sortLog: newest first, undated entries last in file order, entries without
   expect(() => sortLog({})).toThrow("array");
 });
 
+test("sortLog: one day's entries come out latest first, whichever way the file runs", () => {
+  const titles = (entries: [string, string][]) => sortLog(entries.map(([date, title]) => ({ date, title }))).map((e) => e.title);
+  // Appended, as the guide says to.
+  expect(titles([["2026-12-01", "a"], ["2026-12-02", "b"], ["2026-12-02", "c"]])).toEqual(["c", "b", "a"]);
+  expect(titles([["2026-12-02", "first"], ["2026-12-02", "second"]])).toEqual(["second", "first"]);
+  // Written newest first.
+  expect(titles([["2026-12-02", "c"], ["2026-12-02", "b"], ["2026-12-01", "a"]])).toEqual(["c", "b", "a"]);
+});
+
 test("Log shows the newest entries and folds the rest behind Show N earlier", async () => {
   await show(<Log title="Progress" show={2} />);
   const titles = () => [...container.querySelectorAll("li")].map((li) => li.querySelector(".font-medium")?.textContent);
@@ -85,4 +95,17 @@ test("Figure lazy-loads its image and enlarges it in a dialog", async () => {
   await act(async () => new Promise((r) => setTimeout(r, 10)));
   const dialog = document.querySelector("[role=dialog]");
   expect(dialog?.querySelector("img")?.getAttribute("alt")).toBe("Floor plan");
+});
+
+test("in a render check a Figure loads at once and holds the result until its image is in", async () => {
+  const boot = store.getBoot()!;
+  store.setBoot({ ...boot, check: true });
+  Object.defineProperty(HTMLImageElement.prototype, "complete", { value: false, configurable: true });
+  await act(async () => root.render(<Figure src="data:image/png;base64,AAAA" alt="Slow" />));
+  await act(async () => new Promise((r) => setTimeout(r, 10)));
+  const img = container.querySelector("img")!;
+  expect(img.getAttribute("loading")).toBe("eager");
+  expect(checkHeld()).toBe(true);
+  img.dispatchEvent(new Event("load"));
+  expect(checkHeld()).toBe(false);
 });

@@ -123,12 +123,13 @@ or an optional field is malformed (the reason says how to fix it).
   it has no marks, and a step's `focus` names participants. Leave `map` out
   when nothing flows: a comment sweep, a rename or a formatting pass has no
   picture worth drawing, and a diagram of how you sorted the files isn't one.
-- `lookHere`: 0 to 3 yes/no questions only a person can answer (product
-  judgement, an unverified risk), each pointing at its step. Zero is fine; never
-  pad. Don't repeat what "Checked" already says. A question the merge waits
-  on ("is overriding the browser's find what you want?") is a choice: put it
-  in `decide` with `ask.kind: "decide"`, so the answer is given and kept on
-  the page.
+- `lookHere`: 0 to 3 places worth a reader's own look (a choice you made that
+  they may want to challenge, a risk nobody could check), each pointing at its
+  step. Nothing here can be answered on the page, so it never holds a question
+  you need answered: that goes in `decide` with `ask.kind: "decide"`, where
+  the answer is given and kept. An `approve` that also says someone should
+  look first is a `decide` or a `try`. Zero is fine; never pad. Don't repeat
+  what "Checked" already says.
 - `stops`: 1 to 6 steps, in the order a reader understands them: start where a
   person notices the change and follow it to the cause. Put tests in the step
   of the code they cover, and docs in the step whose behaviour they describe:
@@ -184,7 +185,9 @@ or an optional field is malformed (the reason says how to fix it).
 - New commits: rerun the git commands, then `artifact_patch_data` the `files`,
   `head` and `proof`, and edit only the steps whose files changed. Add each
   check you rerun as a new row at the new `head`: a run of the same check at an
-  older commit then folds under "Earlier runs" by itself. Keep red-first rows:
+  older commit then folds under "Earlier runs" by itself. A check you won't run
+  again at the new `head` keeps only its latest run: replace its row instead of
+  adding one. Keep red-first rows:
   they stay true at their old commit. Pass a
   `note` ("Covers the retry fix"): readers see it in the page's history and in
   update notifications.

@@ -8,6 +8,7 @@ import { ANCHOR_TARGET_MAX, type SiteProposal, type SiteState, type Thread } fro
 import { sitePath } from "./site.ts";
 import { HOME, VIEWS_KEEP_DAYS, addDays, summarizeViews, utcDay, viewsText } from "./site-views.ts";
 import { isValidPrincipal, sharePrincipal } from "./principal.ts";
+import { openDecisions } from "./compile.ts";
 import { CREATE_PHONE_VIEW, describeCheck, describeView, describeWarnings, isDefaultView, type CheckView, type RenderCheck } from "./check.ts";
 import { toB64 } from "./snapshot.ts";
 import {
@@ -235,6 +236,15 @@ function directoryOf(ctx: Ctx): DirectoryApi {
  * signs in as themselves. The link only ever goes into that person's inbox:
  * it's never returned to whoever shared, so nobody can act as someone else.
  */
+type ShareEntry = { email: string; role: string };
+
+/** A line for the agent when it shares a page that asks for a Decision with people who can only read it. */
+function cantAnswer(added: ShareEntry[], files: Record<string, string>, state: Record<string, unknown> = {}): string {
+  const readers = added.filter((a) => a.role === "view").map((a) => sharePrincipal(a.email));
+  const asks = readers.length ? openDecisions(files, state) : 0;
+  return asks ? `The page has ${asks === 1 ? "an open Decision" : `${asks} open Decisions`}, which ${readers.join(", ")} can read but not answer: if the user wants an answer from them, share with role "edit".` : "";
+}
+
 async function announceShares(ctx: Ctx, id: string, title: string, emails: string[], notify: boolean): Promise<Record<string, "link" | "page" | "not emailed">> {
   const out: Record<string, "link" | "page" | "not emailed"> = {};
   for (const email of emails) {
@@ -492,6 +502,11 @@ export const TOOLS: Tool[] = [
         if (refused) {
           const out = await writeResult(r, ctx, true);
           return { ...out, text: `${out.text}\nCreated, but the public link stayed off: ${refused}` };
+        }
+        const mute = cantAnswer(add, args.files as Record<string, string>);
+        if (mute) {
+          const out = await writeResult(r, ctx, true);
+          return { ...out, text: `${out.text}\n${mute}` };
         }
       }
       return writeResult(r, ctx, true);
@@ -775,6 +790,8 @@ export const TOOLS: Tool[] = [
       const people = await announceShares(ctx, meta.id, meta.title, added.filter((e) => e !== ctx.person && !before.has(e)), args.notify !== false);
       const said = { link: "emailed a sign-in link", page: "emailed the page (they sign in as themselves)", "not emailed": "not emailed; send them the page URL" };
       const lines = Object.entries(people).map(([e, p]) => `- ${e}: ${said[p]}`);
+      const mute = cantAnswer(adds as ShareEntry[], await hub.files(meta.id), await hub.state(meta.id));
+      if (mute) lines.push(mute);
       return {
         text: `${url(origin, meta.id)}\nShared with: ${shares}. Public link: ${publicLine(meta)}.${lines.length ? `\n${lines.join("\n")}` : ""}`,
         structured: { url: url(origin, meta.id), shares: meta.shares, public: meta.public, publicUntil: meta.publicUntil, emailed: people },

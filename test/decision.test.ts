@@ -88,3 +88,23 @@ test("decidersIn reads literal deciders from MDX and TSX, ignoring other ids and
   expect(decidersIn(files, "ship")).toEqual(["a@b.co", "c@d.co"]);
   expect(decidersIn(files, "missing")).toBeNull();
 });
+
+test("a save after an answer says so while the Summary still reads as it did before it", async () => {
+  const files = { "index.mdx": '# Plan\n\n<Summary>Pick a day.</Summary>\n\n<Decision id="day" question="Which day?" options={["Mon", "Tue"]} />\n\nNotes.\n' };
+  const r = await h.hub.create({ title: "Plan", files, owner: OWNER });
+  if (!r.ok) throw new Error(JSON.stringify(r.errors));
+  const save = async (from: string, to: string) => {
+    const w = await h.hub.editText(r.id, "index.mdx", [{ oldText: from, newText: to }], undefined, { note: "x" });
+    if (!w.ok) throw new Error(JSON.stringify(w.errors));
+    return (w.warnings ?? []).filter((m) => m.includes("answered since the last save"));
+  };
+  expect(await save("Notes.", "More notes.")).toEqual([]);
+  h.hub.setState(r.id, { "decide/day": { choice: "Mon", version: 2 } }, OWNER, undefined, { role: "owner" });
+  expect(await save("More notes.", "Even more.")).toEqual([expect.stringContaining('Decision "day" was answered')]);
+  // Said once: the next save replaces a version nobody answered on.
+  expect(await save("Even more.", "Done.")).toEqual([]);
+  h.hub.setState(r.id, { "decide/day": { choice: "Tue", version: 4 } }, OWNER, undefined, { role: "owner" });
+  expect(await save("Pick a day.", "It's `Tuesday`.")).toEqual([]);
+  h.hub.setState(r.id, { "decide/day": { choice: "Mon", version: 5 } }, OWNER, undefined, { role: "owner" });
+  expect(await save("`Tuesday`", "`Monday`")).toEqual([]);
+});
