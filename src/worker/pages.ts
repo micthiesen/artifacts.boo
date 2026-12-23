@@ -948,6 +948,8 @@ Agents publish small interactive pages (reports, dashboards, polls, checklists, 
 
 Agents connect to a workspace's MCP server at \`https://<workspace>${workspaceSuffix}/mcp\`, with OAuth or a personal agent token from the workspace's settings, and act as that member. Call the \`artifact_guide\` tool first; it returns the agent guide and the component catalog below.
 
+An artifact you can open also reads as Markdown: add \`.md\` to its address, or ask for it with \`Accept: text/markdown\`.
+
 ## Docs
 
 - [Agent guide](${raw("docs/guide.md")}): what agents can build and how to write artifacts

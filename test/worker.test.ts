@@ -388,6 +388,12 @@ test("an artifact reads as Markdown at /a/<id>.md, with the page's access", asyn
   expect(text.indexOf("### File: chart.tsx")).toBeLessThan(text.indexOf("### File: data/rows.json"));
   expect(text).toContain('### File: data/rows.json\n\n```json\n[{"a":1}]\n```');
   expect(text).toContain("- `index.mdx` (");
+  // At the page's own address, only to a client that asks for Markdown; a browser still gets the page.
+  const agent = { Accept: "text/markdown, text/html;q=0.9, */*;q=0.8" };
+  expect(await (await fetchAs(`${ACME}/a/${id}`, { cookie, headers: agent })).text()).toBe(text);
+  const page = await fetchAs(`${ACME}/a/${id}`, { cookie, headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" } });
+  expect(page.headers.get("Content-Type")).toContain("text/html");
+  expect((await fetchAs(`${ACME}/a/${id}`, { headers: agent })).status).toBe(401);
   // Signed out: agents get a 401, browsers the sign-in page; someone without access a 403.
   expect((await fetchAs(`${ACME}/a/${id}.md`)).status).toBe(401);
   expect((await fetchAs(`${ACME}/a/${id}.md`, { headers: { Accept: "text/html" } })).status).toBe(302);

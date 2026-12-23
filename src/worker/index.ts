@@ -712,13 +712,16 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     });
   }
 
-  // The artifact as Markdown, for agents that can't use MCP. Same access as the page.
-  const md = /^\/a\/([a-z0-9]+)\.md$/.exec(path);
+  // The artifact as Markdown, for agents that can't use MCP: at its .md address, or at its own to a client that asks
+  // for Markdown, as coding agents' fetch tools do and browsers don't. Same access as the page.
+  const accept = request.headers.get("Accept") ?? "";
+  const wantsMarkdown = request.method === "GET" && /\btext\/markdown\b/i.test(accept);
+  const md = /^\/a\/([a-z0-9]+)\.md$/.exec(path) ?? (wantsMarkdown ? /^\/a\/([a-z0-9]+)$/.exec(path) : null);
   if (md) {
     const id = md[1];
     const here = session.only === id ? session : viewer;
     if (!(await hub.roleFor(id, here.email))) {
-      if (!here.email && (request.headers.get("Accept") ?? "").includes("text/html")) return signIn(path);
+      if (!here.email && !wantsMarkdown && accept.includes("text/html")) return signIn(path);
       return new Response(here.email
         ? "This artifact isn't shared with you, or it doesn't exist.\n"
         : "This artifact is private. Open it in a browser and use \"Copy as Markdown for AI\" in your account menu, or ask its owner for a public link.\n", {
