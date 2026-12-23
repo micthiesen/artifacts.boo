@@ -13,6 +13,8 @@ const { checkHeld } = await import("../check.ts");
 const { collectSpeech } = await import("../speak.ts");
 const { runKeyWidget } = await import("../key-widget.ts");
 const { Scene } = await import("./scene.tsx");
+// The body, and three.js with it, loads on first use, which can outlast settle() on a slow machine.
+await import("./scene-impl.tsx");
 
 afterAll(async () => {
   await new Promise((r) => setTimeout(r, 20));
