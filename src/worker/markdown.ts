@@ -39,7 +39,7 @@ export function artifactMarkdown(
   url: string,
   assets: Asset[] = [],
   /** For a published page: links to other artifacts go where the site has them, and uploaded files are public. */
-  site?: { links: Record<string, string> },
+  site?: { links: Record<string, string>; /** A post's own date. */ date?: string },
 ): string {
   const origin = new URL(url).origin;
   if (site) files = Object.fromEntries(Object.entries(files).map(([path, text]) => [path, /\.mdx?$/.test(path) ? publicSource(path, text, origin, site.links) : text]));
@@ -50,7 +50,8 @@ export function artifactMarkdown(
   const bytes = (p: string) => new TextEncoder().encode(files[p]).length;
   const out: string[] = [`# ${meta.title}`];
 
-  const about = [site ? `From ${url}` : `Exported from ${PRODUCT}: ${url}`, `Version ${meta.version}, ${site ? "published" : "updated"} ${meta.updatedAt.slice(0, 10)}.`, ...(meta.description ? meta.description.split(/\r?\n/) : [])];
+  const updated = `updated ${meta.updatedAt.slice(0, 10)}`;
+  const about = [site ? `From ${url}` : `Exported from ${PRODUCT}: ${url}`, site?.date ? `Published ${site.date}, ${updated}.` : `Version ${meta.version}, ${updated}.`, ...(meta.description ? meta.description.split(/\r?\n/) : [])];
   out.push(about.map((l) => (l ? `> ${l}` : ">")).join("\n>\n"));
 
   const notes: string[] = [];

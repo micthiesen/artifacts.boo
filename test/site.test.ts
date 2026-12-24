@@ -212,7 +212,7 @@ test("an agent that asks for Markdown gets the published version's source, never
   h.hub.putAsset(r.id, "assets/a.png", "image/png", PNG);
   const agent = { Accept: "text/markdown, text/html;q=0.9, */*;q=0.8" };
   expect((await fetchAs(`${SITE}/posts/numbers/`, { headers: agent })).status).toBe(404);
-  expect((await post(r.id, { action: "publish", version: 1 }, mia)).status).toBe(200);
+  expect((await post(r.id, { action: "publish", version: 1, date: "2026-03-04" }, mia)).status).toBe(200);
   await h.hub.writeFiles(r.id, { "index.mdx": "# Numbers\n\nDRAFT words\n", "data/rows.json": '[{"plan":"DRAFT"}]' });
   h.hub.putAsset(r.id, "assets/b.png", "image/png", PNG);
   h.hub.updateMeta(r.id, { title: "DRAFT title" });
@@ -221,7 +221,7 @@ test("an agent that asks for Markdown gets the published version's source, never
   expect(res.status).toBe(200);
   expect(res.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
   const text = await res.text();
-  expect(text).toStartWith(`# Numbers\n\n> From ${SITE}/posts/numbers/\n>\n> Version 1, published `);
+  expect(text).toStartWith(`# Numbers\n\n> From ${SITE}/posts/numbers/\n>\n> Published 2026-03-04, updated `);
   // Every block and component is there as written, with the data it shows and where its files are.
   for (const part of [
     '<Stat label="Users" value="12" />', '<Callout tone="info">Mind the **gap**.</Callout>', '<Table data="rows.json" />', "```mermaid\nflowchart TD\n  a --> b\n```",

@@ -2400,7 +2400,7 @@ export class Workspace extends DurableObject {
       .map((a) => ({ path: a.path as string, contentType: a.content_type as string, bytes: a.bytes as number }));
     const links = Object.fromEntries(this.siteEntries().map((e) => [e.id, sitePath(e.kind, e.slug)]));
     if (view) await this.siteRecordView(entry.id, view);
-    return artifactMarkdown({ ...entry, updatedAt: entry.publishedAt }, files, `${origin}${sitePath(entry.kind, entry.slug)}`, assets, { links });
+    return artifactMarkdown({ ...entry, updatedAt: entry.publishedAt }, files, `${origin}${sitePath(entry.kind, entry.slug)}`, assets, { links, ...(entry.kind === "post" ? { date: entry.date } : {}) });
   }
 
   /** The files of a published version from its list of path and hash, or null if one is missing. */
