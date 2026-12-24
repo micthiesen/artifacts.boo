@@ -204,9 +204,14 @@ export type Anchor = {
   quote?: { exact: string; prefix: string; suffix: string };
   /** Short label for element anchors without text ("Chart", "Table row Forgejo"). */
   label?: string;
+  /** What the comment is on, and how like it (0 to 1) the nearest other text on the page was when it was made: what finding it again after a rewording goes by (src/kit/annotate.ts). */
+  kind?: AnchorKind;
+  rival?: number;
 };
+export const ANCHOR_KINDS = ["text", "heading", "cell", "code"] as const;
+export type AnchorKind = (typeof ANCHOR_KINDS)[number];
 
-/** anchored: found as written; moved: found by fuzzy match; outdated: block exists but text changed; orphaned: gone. */
+/** anchored: found as written; outdated: its text changed (found reworded, or only its block is left); orphaned: gone. */
 export type AnchorStatus = "anchored" | "outdated" | "orphaned";
 
 /** Where one thread landed. `label` is what a comment target is called on the page now. */

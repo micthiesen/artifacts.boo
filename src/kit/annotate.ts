@@ -3,7 +3,8 @@
 // each thread's anchor is on the current page, draws highlights and margin
 // markers, and reports clicks. Highlights use the CSS Custom Highlight API,
 // so the artifact's DOM is never modified around the selected text.
-import type { Anchor, AnchorStatus, FrameMessage } from "../shared/protocol.ts";
+import type { Anchor, AnchorKind, AnchorStatus, FrameMessage } from "../shared/protocol.ts";
+import { bestPassage, flatten, similarity, type Passage } from "./similar.ts";
 import { setComments } from "./store.ts";
 
 type ThreadRef = { id: string; anchor: Anchor | null; active?: boolean };
@@ -120,11 +121,16 @@ function scheduleRefresh(ms: number) {
 
 function refresh() {
   refreshTimer = null;
+  page = threads.some((t) => t.anchor?.quote) ? readPage() : null;
   placed = threads.map((t) => {
     const at = locate(t.anchor);
     // What the item is called now: the drawer shows this rather than the label saved with the thread.
     return { id: t.id, ...at, ...(t.anchor?.target && at.el ? { label: targetLabel(at.el) } : {}) };
   });
+  page = null;
+  // Searches for quotes whose thread has gone, or which are found as written again, aren't kept.
+  const lost = new Set(threads.filter((t) => t.anchor?.quote && placed.find((p) => p.id === t.id)?.status !== "anchored").map((t) => flatten(t.anchor!.quote!.exact).text.trim()));
+  searched = new Map([...searched].filter(([quote, seen]) => lost.has(quote) && seen.size < 5000));
   // Document order: by the start of the range or element.
   placed.sort((a, b) => compareNodes(startNode(a), startNode(b)));
   paint();
@@ -157,15 +163,19 @@ export function locate(anchor: Anchor | null): { status: AnchorStatus; range: Ra
     if (!el) return { status: "orphaned", range: null, el: null };
     if (!anchor.quote) return { status: "anchored", range: null, el };
     const range = findQuote(el, anchor.quote);
-    return range ? { status: "anchored", range, el } : { status: "outdated", range: null, el };
+    return range ? { status: "anchored", range, el } : { status: "outdated", range: findReworded(anchor, el), el };
   }
   let scope: Element | null = anchor.block ? root.querySelector(`[data-b="${cssEscape(anchor.block)}"]`) : null;
   if (scope && anchor.row) scope = scope.querySelector(`tr[data-row="${cssEscape(anchor.row)}"]`) ?? scope;
   if (anchor.quote) {
     const range = (scope && findQuote(scope, anchor.quote)) ?? findQuote(root, anchor.quote);
     if (range) return { status: "anchored", range, el: scope };
+    const reworded = findReworded(anchor);
+    if (reworded) return { status: "outdated", range: reworded, el: reworded.startContainer.parentElement?.closest("[data-b]") ?? scope };
     return { status: scope ? "outdated" : "orphaned", range: null, el: scope };
   }
+  const moved = anchor.block && !anchor.row ? findBlock(anchor, scope) : null;
+  if (moved) return { ...moved, range: null };
   if (anchor.block) return scope ? { status: "anchored", range: null, el: scope } : { status: "orphaned", range: null, el: null };
   if (anchor.row) {
     const row = root.querySelector(`tr[data-row="${cssEscape(anchor.row)}"]`);
@@ -224,29 +234,176 @@ function findQuote(scope: Element, quote: NonNullable<Anchor["quote"]>): Range |
     return rangeAt(index, best, best + quote.exact.length);
   }
   // Whitespace differences (line wrapping in the source, collapsed spaces).
-  const norm = (s: string) => s.replace(/\s+/g, " ").trim();
-  const target = norm(quote.exact);
+  const target = flatten(quote.exact).text.trim();
   if (!target) return null;
-  const map: number[] = [];
-  let flat = "";
-  let space = false;
-  for (let i = 0; i < index.text.length; i++) {
-    const ch = index.text[i];
-    if (/\s/.test(ch)) {
-      if (!space && flat.length) {
-        flat += " ";
-        map.push(i);
+  const flat = flatten(index.text);
+  const at = flat.text.indexOf(target);
+  return at === -1 ? null : rangeAt(index, flat.at[at], flat.at[at + target.length - 1] + 1);
+}
+
+// ---- reworded text ----------------------------------------------------------------
+// When the words a comment is about are no longer there as written, plain string similarity (similar.ts) looks for
+// what became of them. A comment on the wrong words is worse than one that says its text changed, so a match
+// needs more than a score: it must be clearly closer than anything else on the page is now, and was when the
+// comment was made (`rival`; "Review the plan with Ana" and "... with Ben" are alike, not the same line reworded).
+// Threads from before `rival` was recorded are only found as written. A match found this way is reported as
+// outdated, so the drawer shows the original words and says they changed.
+
+/** Below this, two texts aren't the same words edited. */
+const ALIKE = 0.6;
+/** How far a match must be ahead of any other passage, on the page now or when the comment was made. */
+const AHEAD = 0.1;
+/** What is kept of a search: enough to see a second passage close behind. */
+const FLOOR = ALIKE - AHEAD - 0.1;
+/** Quotes shorter than this are only ever found as written; with the text around them unchanged, a little shorter will do. */
+const REWORDED_MIN = 24;
+const SLOT_MIN = 12;
+/** A run of text longer than this (a long code listing) isn't searched. */
+const UNIT_MAX = 5000;
+
+const INLINE = "a, abbr, b, bdi, br, cite, code, del, em, i, ins, kbd, mark, q, s, samp, small, span, strong, sub, sup, time, u, var";
+
+/** A comment on a heading never moves to a paragraph, nor one on a cell to code. */
+function kindOf(el: Element | null): AnchorKind {
+  const near = el?.closest("h1, h2, h3, h4, h5, h6, td, th, pre");
+  return !near ? "text" : near.matches("pre") ? "code" : near.matches("td, th") ? "cell" : "heading";
+}
+
+type Unit = { start: number; end: number; kind: AnchorKind };
+
+/** The runs of text that read as one: a paragraph, an item, a cell. A passage never spans two. */
+function units(index: TextIndex): Unit[] {
+  const out: Unit[] = [];
+  let last: Element | null = null;
+  for (const { node, start } of index.nodes) {
+    let el = node.parentElement;
+    while (el && el !== root && el.matches(INLINE) && !el.matches("pre code")) el = el.parentElement;
+    const end = start + node.data.length;
+    if (el && el === last) out[out.length - 1].end = end;
+    else out.push({ start, end, kind: kindOf(el) });
+    last = el;
+  }
+  return out;
+}
+
+/** The page's text, read once for all the threads a refresh places. */
+let page: { index: TextIndex; units: Unit[] } | null = null;
+/** What each quote's best passage was in each run of text, so a page that changes a little is searched a little. */
+let searched = new Map<string, Map<string, Passage | null>>();
+
+function readPage(within?: Element): { index: TextIndex; units: Unit[] } {
+  if (!within && page) return page;
+  const index = textIndex(within ?? root);
+  return { index, units: units(index) };
+}
+
+/** The passages most like `quote`, one per unit (and either side of `skip`, a stretch of the text to leave out). */
+function passages(on: { index: TextIndex; units: Unit[] }, quote: string, kind: AnchorKind, floor: number, skip?: { start: number; end: number }): Passage[] {
+  const out: Passage[] = [];
+  const { index } = on;
+  const seen = searched.get(quote) ?? new Map<string, Passage | null>();
+  if (page) searched.set(quote, seen);
+  for (const u of on.units) {
+    if (u.kind !== kind) continue;
+    const parts = skip && skip.start < u.end && skip.end > u.start ? [[u.start, skip.start], [skip.end, u.end]] : [[u.start, u.end]];
+    for (const [from, to] of parts) {
+      if (to - from < quote.length / 2 || to - from > UNIT_MAX) continue;
+      const text = index.text.slice(from, to);
+      let p = seen.get(text);
+      if (p === undefined) {
+        const flat = flatten(text);
+        const best = bestPassage(quote, flat.text, FLOOR);
+        p = best && { start: flat.at[best.start], end: flat.at[best.end - 1] + 1, score: best.score };
+        seen.set(text, p);
       }
-      space = true;
-    } else {
-      flat += ch;
-      map.push(i);
-      space = false;
+      if (p && p.score >= floor) out.push({ start: from + p.start, end: from + p.end, score: p.score });
     }
   }
-  const at = flat.indexOf(target);
-  if (at === -1) return null;
-  return rangeAt(index, map[at], map[at + target.length - 1] + 1);
+  return out.sort((a, b) => b.score - a.score);
+}
+
+/** What now stands between the words that stood either side of the quote, when it is still like the quote. */
+function findSlot(scopes: Element[], quote: NonNullable<Anchor["quote"]>, kind: AnchorKind, floor: number): Range | null {
+  const was = flatten(quote.exact).text.trim();
+  const before = flatten(quote.prefix).text.trim();
+  const after = flatten(quote.suffix).text.trim();
+  // An end of the block counts as a neighbour, but not both ends, and not a word or two.
+  if (was.length < SLOT_MIN || !(before || after) || (before && before.length < SLOT_MIN) || (after && after.length < SLOT_MIN)) return null;
+  const found: { range: Range; score: number }[] = [];
+  for (const scope of scopes) {
+    const index = textIndex(scope);
+    const { text, at } = flatten(index.text);
+    for (let i = before ? text.indexOf(before) : 0; i !== -1; i = before ? text.indexOf(before, i + 1) : -1) {
+      let start = i + before.length;
+      let end = after ? text.indexOf(after, start) : text.length;
+      if (end === -1) break;
+      while (text[start] === " ") start++;
+      while (text[end - 1] === " ") end--;
+      if (end - start < was.length / 2 || end - start > was.length * 2) continue;
+      const score = similarity(was, text.slice(start, end));
+      const range = score >= ALIKE ? rangeAt(index, at[start], at[end - 1] + 1) : null;
+      if (range && kindOf(range.startContainer.parentElement) === kind) found.push({ range, score });
+    }
+  }
+  found.sort((a, b) => b.score - a.score);
+  return found.length && found[0].score >= floor && !(found[1] && found[1].score > found[0].score - AHEAD) ? found[0].range : null;
+}
+
+/** Where a quote's words went when they were reworded, or null when that isn't clear. */
+function findReworded(anchor: Anchor, within?: Element): Range | null {
+  const quote = anchor.quote!;
+  if (anchor.rival === undefined || !anchor.kind) return null;
+  const floor = Math.max(ALIKE, anchor.rival + AHEAD);
+  const blocks = within ? [within] : [...root.querySelectorAll("[data-b]")];
+  const slot = findSlot(blocks.length ? blocks : [root], quote, anchor.kind, floor);
+  if (slot) return slot;
+  const was = flatten(quote.exact).text.trim();
+  if (was.length < REWORDED_MIN) return null;
+  const on = readPage(within);
+  const [best] = passages(on, was, anchor.kind, floor);
+  if (!best) return null;
+  const [next] = passages(on, was, anchor.kind, ALIKE - AHEAD, best);
+  return next && next.score > best.score - AHEAD ? null : rangeAt(on.index, best.start, best.end);
+}
+
+/** How like `quote` the nearest other passage on the page is, as the comment is made. */
+function rivalOf(quote: string, range: Range, kind: AnchorKind): number {
+  const was = flatten(quote).text.trim();
+  const before = document.createRange();
+  before.setStart(root, 0);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = before.toString().length;
+  return passages(readPage(), was, kind, FLOOR, { start, end: start + quote.length })[0]?.score ?? 0;
+}
+
+/** Labels that name an element rather than quote it. */
+const NAMED = new Set(["Chart", "Image", "Block"]);
+
+/**
+ * Where a comment on a whole block belongs now. Block ids count from the section's heading, so a paragraph put
+ * in above, or a renamed heading, gives this block's id to another or to none; the label has its first words.
+ */
+function findBlock(anchor: Anchor, at: Element | null): { status: AnchorStatus; el: Element } | null {
+  const label = anchor.label;
+  if (!label || NAMED.has(label) || label.length < SLOT_MIN) return null;
+  const now = at ? blockAnchor(at).label! : "";
+  if (now === label) return null;
+  const others = [...root.querySelectorAll("[data-b]")]
+    .filter((el) => el !== at && (!anchor.kind || kindOfBlock(el) === anchor.kind))
+    .map((el) => ({ el, label: blockAnchor(el).label! }));
+  const exact = others.filter((o) => o.label === label);
+  if (exact.length) return exact.length === 1 && !(anchor.rival === 1) ? { status: "anchored", el: exact[0].el } : null;
+  // Edited where it was.
+  if (at && similarity(label, now) >= ALIKE) return null;
+  if (label.length < REWORDED_MIN || anchor.rival === undefined) return null;
+  const [best, next] = others.map((o) => ({ el: o.el, score: similarity(label, o.label) })).sort((a, b) => b.score - a.score);
+  if (!best || best.score < Math.max(ALIKE, anchor.rival + AHEAD) || (next && next.score > best.score - AHEAD)) return null;
+  return { status: "outdated", el: best.el };
+}
+
+/** A block is what its own element is, or for a component or a list the plain "text" of a page. */
+function kindOfBlock(el: Element): AnchorKind {
+  return el.matches("table") ? "cell" : kindOf(el);
 }
 
 function commonPrefix(a: string, b: string) {
@@ -392,7 +549,10 @@ export function anchorFromRange(range: Range): Anchor {
   before.setEnd(range.startContainer, range.startOffset);
   const offset = before.toString().length;
   const exact = range.toString();
+  const kind = kindOf(start);
   return {
+    // Of use only to a quote long enough to look for reworded.
+    ...(flatten(exact).text.trim().length >= SLOT_MIN ? { kind, rival: rivalOf(exact, range, kind) } : {}),
     ...(target ? targetAnchor(target) : {}),
     ...(block ? { block: block.getAttribute("data-b")! } : {}),
     ...(row ? { row: row.getAttribute("data-row")! } : {}),
@@ -457,6 +617,15 @@ function inButtonCorridor(e: PointerEvent, block: Element): boolean {
   );
 }
 
+/** A new comment on a whole block, with how like it the page's other blocks are. */
+export function newBlockAnchor(block: Element): Anchor {
+  const anchor = blockAnchor(block);
+  if (NAMED.has(anchor.label!)) return anchor;
+  const kind = kindOfBlock(block);
+  const others = [...root.querySelectorAll("[data-b]")].filter((el) => el !== block && kindOfBlock(el) === kind);
+  return { ...anchor, kind, rival: Math.max(0, ...others.map((el) => similarity(anchor.label!, blockAnchor(el).label!))) };
+}
+
 export function blockAnchor(block: Element): Anchor {
   const id = block.getAttribute("data-b")!;
   // Charts' text is axis ticks run together; name the element instead.
@@ -494,11 +663,11 @@ function itemRange(el: Element): Range | null {
 /** The anchor for what the hover button is on: a marked item, a block, or a list item or table row. */
 export function anchorFor(el: Element): Anchor {
   if (el.matches(TARGET)) return targetAnchor(el);
-  if (el.hasAttribute("data-b")) return blockAnchor(el);
+  if (el.hasAttribute("data-b")) return newBlockAnchor(el);
   const range = itemRange(el);
   if (range) return anchorFromRange(range);
   const block = el.closest("[data-b]");
-  return block ? blockAnchor(block) : {};
+  return block ? newBlockAnchor(block) : {};
 }
 
 function targetEl(id: string): Element | null {

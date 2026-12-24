@@ -83,6 +83,7 @@ import {
   type RestoreCursor,
 } from "./snapshot.ts";
 import {
+  ANCHOR_KINDS,
   ANCHOR_LABEL_MAX,
   ANCHOR_TARGET_MAX,
   SHARED_STATE_MAX_BYTES,
@@ -4736,6 +4737,8 @@ function cleanAnchor(anchor: Anchor | null): Anchor | null {
   if (target) out.target = target;
   const label = str(anchor.label, ANCHOR_LABEL_MAX);
   if (label) out.label = label;
+  if (ANCHOR_KINDS.includes(anchor.kind as never)) out.kind = anchor.kind;
+  if (typeof anchor.rival === "number" && anchor.rival >= 0 && anchor.rival <= 1) out.rival = Math.round(anchor.rival * 1000) / 1000;
   const q = anchor.quote;
   if (q && typeof q === "object" && typeof q.exact === "string" && q.exact.trim()) {
     out.quote = { exact: q.exact.slice(0, 1000), prefix: str(q.prefix, 64) ?? "", suffix: str(q.suffix, 64) ?? "" };

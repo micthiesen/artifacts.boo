@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 
 GlobalRegistrator.register();
 afterAll(() => GlobalRegistrator.unregister());
-const { anchorFromRange, installAnnotations, locate } = await import("./annotate.ts");
+const { anchorFor, anchorFromRange, installAnnotations, locate, setThreads } = await import("./annotate.ts");
 
 let root: HTMLElement;
 beforeEach(() => {
@@ -221,5 +221,131 @@ test("hovering a list item or table row in an unmarked component offers a commen
   li("b").setAttribute("data-comment-target", "task/b");
   hover(li("b").querySelector(".title")!)!.click();
   expect(sent.at(-1).anchor).toMatchObject({ target: "task/b" });
+  setThreads([], false);
+});
+
+// ---- reworded text: found when it is clear, and left detached when it isn't ----
+
+const page = (html: string) => (root.querySelector(".art-page")!.innerHTML = html);
+const block = (id: string) => root.querySelector(`[data-b="${id}"]`)!;
+const quoting = (id: string, text: string) => anchorFromRange(select(block(id), text));
+const IMPORT = "The import runs every night and takes about two hours.";
+
+test("a sentence reworded in place is found again, with the thread still marked as changed", () => {
+  page(`<p data-b="ops-1">Some background on the job. ${IMPORT} Then it mails a report to the team.</p>`);
+  const a = quoting("ops-1", IMPORT);
+  block("ops-1").textContent = "Some background on the job. The import runs nightly and now takes about 40 minutes. Then it mails a report to the team.";
+  const at = locate(a);
+  expect(at.status).toBe("outdated");
+  expect(at.range!.toString()).toBe("The import runs nightly and now takes about 40 minutes.");
+  // A thread from before kind and rival were recorded has nothing to rule a look-alike out with: as it was.
+  const { kind: _k, rival: _r, ...old } = a;
+  expect(locate(old)).toEqual({ status: "outdated", range: null, el: block("ops-1") });
+  // Nothing alike left between them: on its block, as before.
+  block("ops-1").textContent = "Some background on the job. Nobody knows who owns this one. Then it mails a report to the team.";
+  expect(locate(a)).toEqual({ status: "outdated", range: null, el: block("ops-1") });
+});
+
+test("a paragraph reworded and moved under a renamed heading is found; an old thread on it is not guessed at", () => {
+  page(`<h2 data-b="ops">Ops</h2><p data-b="ops-1">${IMPORT}</p><p data-b="ops-2">We send the invoice on the first day of the month.</p>`);
+  const a = quoting("ops-1", IMPORT);
+  page(`<h2 data-b="jobs">Jobs</h2><p data-b="jobs-1">We send the invoice on the first day of the month.</p><p data-b="jobs-2">The import runs every night and now takes about 40 minutes.</p>`);
+  expect(locate(a)).toMatchObject({ status: "outdated", el: block("jobs-2") });
+  expect(locate(a).range!.toString()).toContain("The import runs every night");
+  expect(locate({ block: "ops-1", quote: a.quote }).status).toBe("orphaned");
+});
+
+test("a deleted line doesn't hand its comment to another from the same template", () => {
+  const list = (names: string[]) => page(`<ul data-b="plan-1">${names.map((n) => `<li>Review the rollout plan with ${n}</li>`).join("")}</ul>`);
+  list(["Ana", "Ben", "Cleo"]);
+  const a = anchorFromRange(select(root.querySelectorAll("li")[1], "Review the rollout plan with Ben"));
+  expect(a.rival).toBeGreaterThan(0.8);
+  for (const left of [["Ana", "Cleo"], ["Ana"], ["Cleo"]]) {
+    list(left);
+    expect(locate(a)).toMatchObject({ status: "outdated", range: null });
+    const { kind: _k, rival: _r, ...old } = a;
+    expect(locate(old)).toMatchObject({ status: "outdated", range: null });
+  }
+});
+
+test("the same words around a look-alike don't make it the one, however short the quote", () => {
+  const step = (what: string) => `The next step is to migrate the ${what} database before launch.`;
+  page(`<p data-b="x-1">${step("billing")}</p><p data-b="x-2">${step("search")}</p>`);
+  for (const quote of ["migrate the billing database", "the billing database"]) {
+    page(`<p data-b="x-1">${step("billing")}</p><p data-b="x-2">${step("search")}</p>`);
+    const a = quoting("x-1", quote);
+    page(`<p data-b="x-1">${step("search")}</p>`);
+    expect(locate(a)).toEqual({ status: "outdated", range: null, el: block("x-1") });
+  }
+});
+
+test("two passages equally like the quote leave it detached", () => {
+  page(`<p data-b="x-1">${IMPORT}</p>`);
+  const a = quoting("x-1", IMPORT);
+  page(`<p data-b="y-1">The import runs every night and takes about 30 minutes.</p><p data-b="y-2">The import runs every night and takes about 50 minutes.</p>`);
+  expect(locate(a)).toEqual({ status: "orphaned", range: null, el: null });
+});
+
+test("a paragraph's words in a heading, a cell or code are not the paragraph", () => {
+  page(`<p data-b="x-1">${IMPORT}</p>`);
+  const a = quoting("x-1", IMPORT);
+  const near = "The import runs every night and takes about three hours.";
+  for (const html of [`<h2 data-b="y">${near}</h2>`, `<table data-b="y"><tbody><tr><td>${near}</td></tr></tbody></table>`, `<pre data-b="y"><code>${near}</code></pre>`]) {
+    page(html);
+    expect(locate(a).status).toBe("orphaned");
+  }
+  page(`<p data-b="y">${near}</p>`);
+  expect(locate(a).status).toBe("outdated");
+});
+
+test("a short quote is only ever found as written", () => {
+  page(`<p data-b="x-1">Costs rise. It is fast enough today. Costs fall.</p>`);
+  const a = quoting("x-1", "fast");
+  page(`<p data-b="x-1">Costs rise. It is faster enough today, vast even. Costs fall.</p><p data-b="x-2">fas</p>`);
+  // "faster" still has "fast" in it as written, which is today's behaviour.
+  expect(locate(a).status).toBe("anchored");
+  block("x-1").textContent = "Costs rise. It is quick enough today. Costs fall.";
+  expect(locate(a)).toEqual({ status: "outdated", range: null, el: block("x-1") });
+});
+
+test("a comment on a whole block follows its words when ids shift, and an edit in place stays put", () => {
+  page(`<h2 data-b="ops">Ops</h2><p data-b="ops-1">${IMPORT}</p><p data-b="ops-2">We send the invoice on the first day of the month.</p><div data-b="ops-3">Poll: 2 votes for Tuesday so far</div>`);
+  const a = anchorFor(block("ops-1"));
+  const poll = anchorFor(block("ops-3"));
+  expect(locate(a)).toMatchObject({ status: "anchored", el: block("ops-1") });
+  // A paragraph put in above takes its number.
+  page(`<h2 data-b="ops">Ops</h2><p data-b="ops-1">A new opening line that says something else.</p><p data-b="ops-2">${IMPORT}</p>`);
+  expect(locate(a)).toMatchObject({ status: "anchored", el: block("ops-2") });
+  // Old threads too: the words are there exactly, once.
+  expect(locate({ block: a.block, label: a.label })).toMatchObject({ status: "anchored", el: block("ops-2") });
+  // Reworded under a renamed heading.
+  page(`<h2 data-b="jobs">Jobs</h2><p data-b="jobs-1">We send the invoice on the first day of the month.</p><p data-b="jobs-2">The import runs every night and now takes about 40 minutes.</p>`);
+  expect(locate(a)).toMatchObject({ status: "outdated", range: null, el: block("jobs-2") });
+  // Edited where it was, or a component whose words change as people use it: as before.
+  page(`<p data-b="ops-1">The import runs every night and now takes about 40 minutes.</p><div data-b="ops-3">Poll: closed</div>`);
+  expect(locate(a)).toMatchObject({ status: "anchored", el: block("ops-1") });
+  expect(locate(poll)).toMatchObject({ status: "anchored", el: block("ops-3") });
+  page(`<p data-b="z-1">Something unrelated to any of it, at length.</p>`);
+  expect(locate(a).status).toBe("orphaned");
+});
+
+test("comments that lost their words are searched for once, not on every change to the page", async () => {
+  const words = "alpha bravo carbon delta engine forest garden harbor island jacket kernel ladder meadow number orchard".split(" ");
+  const line = (n: number) => Array.from({ length: 60 }, (_, i) => words[(n * 7 + i * (n % 5 + 1) + (n >> 3)) % words.length]).join(" ");
+  page(Array.from({ length: 300 }, (_, i) => `<p data-b="s-${i}">${line(i)} ${i}.</p>`).join(""));
+  // Made of the page's own words, so no quick look rules a paragraph out.
+  const threads = Array.from({ length: 5 }, (_, i) => ({
+    id: `t${i}`,
+    anchor: { block: "gone", kind: "text" as const, rival: 0.9, quote: { exact: line(1000 + i).split(" ").reverse().join(" "), prefix: "", suffix: "" } },
+  }));
+  const time = () => {
+    const t = performance.now();
+    setThreads(threads, false);
+    return performance.now() - t;
+  };
+  const first = time();
+  block("s-7").textContent = "One paragraph changed.";
+  const again = Math.min(time(), time(), time());
+  expect(again).toBeLessThan(first / 3);
   setThreads([], false);
 });

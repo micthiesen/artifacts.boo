@@ -9,7 +9,7 @@
 // y copies a link to it, Enter opens its comment or first control. The only change to the artifact's own
 // elements is the cursor's class, which draws its outline.
 import type { Cmd } from "../shared/keys.ts";
-import { anchorFromRange, blockAnchor, commentAllowed, focusThread, rangeAt, targetAnchor, targetOf, textIndex, threadNodes } from "./annotate.ts";
+import { anchorFromRange, commentAllowed, focusThread, newBlockAnchor, rangeAt, targetAnchor, targetOf, textIndex, threadNodes } from "./annotate.ts";
 import { speakFrom, speakJumpTo } from "./speak.ts";
 import { rowAcross, rowsOf, rowStep, type Box } from "./keys-geometry.ts";
 import { runKeyWidget } from "./key-widget.ts";
@@ -511,7 +511,7 @@ function comment() {
     const range = document.createRange();
     range.selectNodeContents(el);
     send({ t: "comment:new", anchor: anchorFromRange(range) });
-  } else if (block) send({ t: "comment:new", anchor: blockAnchor(block) });
+  } else if (block) send({ t: "comment:new", anchor: newBlockAnchor(block) });
   else note("Select some words with v to comment on them");
 }
 

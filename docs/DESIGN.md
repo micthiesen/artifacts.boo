@@ -148,6 +148,16 @@ responses are only ever made by people on the page: an agent acting for
 someone can read them but not make them, since the point of asking is to hear
 from the person.
 
+**A comment survives rewording only when it's clear where its words went.**
+The frame looks for a quote as written, then with other whitespace, then for
+what it became (`src/kit/annotate.ts`): plain string similarity over
+character trigrams, no model and no cost. A score isn't enough, since lines
+from one template ("Review the plan with Ana", "... with Ben") score as high
+as an edit does, so the match must also be clearly closer than anything
+else on the page is now, and was when the comment was made (recorded with
+the comment). Otherwise it stays detached. A comment found this way keeps its original quote and says the
+text changed.
+
 ## Data and schema changes
 
 - **Migrate forward, never carry compatibility.** Each Durable Object keeps a
