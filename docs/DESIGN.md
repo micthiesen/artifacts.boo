@@ -247,6 +247,15 @@ for the day. When no slot is free or it fails, publishing still succeeds and
 the workspace's alarm retries (after a minute, ten minutes, an hour); until
 then the page shows the frame only and the feed item has no body.
 
+**Agents get the published source as Markdown.** A post or page answers a
+request whose `Accept` names `text/markdown` with the published version's
+files as one document, as `/a/<id>` does (`src/worker/markdown.ts`):
+components as written, with the data they show. The author's comments and
+frontmatter are left out, and links to artifacts that aren't published
+become plain words. Both answers carry `Vary: Accept`. It counts as a bot's
+view (`ai` when the user agent isn't one the counter knows), since no
+browser asks for Markdown.
+
 **Views are counted; visitors aren't followed.** The owner wants to know
 whether anyone came and read, not who (`src/worker/site-views.ts`). The
 Worker counts a view when it serves the HTML of the home page, a post or a

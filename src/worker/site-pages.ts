@@ -40,6 +40,8 @@ ${opts.head}</head>
       "X-Content-Type-Options": "nosniff",
       // Always asked for again: publishing or unpublishing shows at once.
       "Cache-Control": "no-cache",
+      // The same address answers in Markdown to a client that asks for it: a cache must keep the two apart.
+      Vary: "Accept",
       ...(opts.robots ? { "X-Robots-Tag": opts.robots } : {}),
     },
   });

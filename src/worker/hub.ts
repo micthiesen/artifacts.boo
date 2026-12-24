@@ -5,6 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PALETTE } from "../shared/who.ts";
 import { retireSignalBlobs } from "./restyle.ts";
+import { artifactMarkdown } from "./markdown.ts";
 import { BUILD_STAMP, buildArtifact, recheckDay, summaryText, type Build, type CompileError } from "./compile.ts";
 import { CHECK_LOGIC, isDefaultView, renderCheck, type CheckEnv, type CheckOutcome, type CheckView, type RenderCheck } from "./check.ts";
 import { domainOf, isValidPrincipal, sharePrincipal, WORKSPACE_PRINCIPAL } from "./principal.ts";
@@ -184,7 +185,7 @@ export type HubApi = AsyncMethods<
     | "resolveThread" | "deleteComment" | "activity" | "visit" | "readers" | "previewInfo" | "previewImage" | "watches" | "setWatch"
     | "joinDomains" | "setJoinDomains" | "setJoinDomain" | "autoJoin" | "eventsPoll" | "eventsSubscribe" | "eventsUnsubscribe" | "plan" | "setPlan" | "requestBackup" | "setPin" | "dismissSince" | "watchDefault" | "setWatchDefault" | "visibleCount" | "setFixCheckAt" | "feedbackFacts" | "conversationOf"
     | "uploadAsset" | "siteHosts" | "setSiteHosts" | "siteSettings" | "setSiteSettings" | "siteState" | "siteStates" | "siteOverview" | "proposeSite" | "sitePublish" | "siteUnpublish"
-    | "siteIndex" | "siteFeed" | "sitePage" | "siteFrame" | "siteAsset" | "siteImage" | "siteRead" | "siteViews"
+    | "siteIndex" | "siteFeed" | "sitePage" | "siteMarkdown" | "siteFrame" | "siteAsset" | "siteImage" | "siteRead" | "siteViews"
   >
 > & { fetch(request: Request): Promise<Response> };
 
@@ -2383,6 +2384,35 @@ export class Workspace extends DurableObject {
     };
   }
 
+  /** A published page as Markdown, from the files of the published version. Null when it isn't there or can't be read whole. */
+  async siteMarkdown(kind: SiteKind, slug: string, origin: string, view?: SiteView): Promise<string | null> {
+    if (!this.siteUp()) return null;
+    const r = this.sql
+      .exec(`SELECT artifact_id, kind, slug, version, date, published_at, title, description, files FROM site_posts WHERE kind = ? AND slug = ? AND live = 1`, kind, slug)
+      .toArray()[0];
+    const files = r?.files ? this.publishedFiles(r.artifact_id as string, r.files as string) : null;
+    if (!files) return null;
+    const entry = toSiteEntry(r);
+    const assets = this.sql
+      .exec(`SELECT path, content_type, bytes FROM site_assets WHERE artifact_id = ? ORDER BY path`, entry.id)
+      .toArray()
+      .map((a) => ({ path: a.path as string, contentType: a.content_type as string, bytes: a.bytes as number }));
+    const links = Object.fromEntries(this.siteEntries().map((e) => [e.id, sitePath(e.kind, e.slug)]));
+    if (view) await this.siteRecordView(entry.id, view);
+    return artifactMarkdown({ ...entry, updatedAt: entry.publishedAt }, files, `${origin}${sitePath(entry.kind, entry.slug)}`, assets, { links });
+  }
+
+  /** The files of a published version from its list of path and hash, or null if one is missing. */
+  private publishedFiles(id: string, list: string): Record<string, string> | null {
+    const files: Record<string, string> = {};
+    for (const [path, hash] of Object.entries(JSON.parse(list) as Record<string, string>)) {
+      const blob = this.sql.exec(`SELECT content FROM blobs WHERE artifact_id = ? AND hash = ?`, id, hash).toArray()[0];
+      if (!blob) return null;
+      files[path] = blob.content as string;
+    }
+    return files;
+  }
+
   // ---- site views (site-views.ts): daily totals, no identifiers kept past the next day ----------------------
 
   /**
@@ -2508,14 +2538,8 @@ export class Workspace extends DurableObject {
     let build = JSON.parse(stored) as Build;
     if (build.stamp !== BUILD_STAMP && r.files) {
       // Built by an older compiler: recompile the published files once. The stored build stays if that fails.
-      const files: Record<string, string> = {};
-      let whole = true;
-      for (const [path, hash] of Object.entries(JSON.parse(r.files as string) as Record<string, string>)) {
-        const blob = this.sql.exec(`SELECT content FROM blobs WHERE artifact_id = ? AND hash = ?`, id, hash).toArray()[0];
-        if (blob) files[path] = blob.content as string;
-        else whole = false;
-      }
-      const fresh = whole ? (await buildArtifact(files).catch(() => null))?.build : null;
+      const files = this.publishedFiles(id, r.files as string);
+      const fresh = files ? (await buildArtifact(files).catch(() => null))?.build : null;
       if (fresh) {
         this.sql.exec(`UPDATE site_posts SET build = ? WHERE artifact_id = ? AND build = ?`, JSON.stringify(fresh), id, stored);
         build = fresh;

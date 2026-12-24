@@ -175,6 +175,22 @@ test("a page view counts once per visitor a day; bots, prefetches, HEAD and redi
   for (const raw of ["203.0.113.7", "198.51.100.2", "Safari", "iPhone"]) expect(stored).not.toContain(raw);
 });
 
+test("a request for Markdown counts once, as a bot, whatever it calls itself; people's views are untouched", async () => {
+  const id = await publish("Hello");
+  const headers = { Accept: "text/markdown, text/html, */*" };
+  await visit("/posts/hello/");
+  await visit("/posts/hello/", { headers, ua: "Claude-User/1.0" });
+  await visit("/posts/hello/", { headers, ua: "axios/1.8.4" });
+  // A fetch tool that goes by a browser's name.
+  await visit("/posts/hello/", { headers, ip: "198.51.100.9" });
+  await visit("/posts/hello/", { headers, method: "HEAD" });
+  await visit("/posts/nope/", { headers });
+  expect(row(id)).toMatchObject({ views: 1, uniques: 1, botViews: 3, bots: { ai: 2, script: 1 } });
+  // The page is still served and counted, and can still report a read.
+  expect(await tokenOf(await visit("/posts/hello/"))).toBeTruthy();
+  expect(row(id)).toMatchObject({ views: 2, uniques: 1, botViews: 3 });
+});
+
 test("a read counts only for a recorded view, after 10 seconds, once per visitor, page and day", async () => {
   const id = await publish("Hello");
   const other = await publish("About", "page");

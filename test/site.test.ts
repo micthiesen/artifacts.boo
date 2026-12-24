@@ -194,6 +194,51 @@ test("the site serves the published version only: a later save, upload or answer
   expect((await fetchAs(`${SITE}/posts/hello-there/`)).status).toBe(404);
 });
 
+test("an agent that asks for Markdown gets the published version's source, never a draft's, and caches keep it from the page", async () => {
+  const mia = await session(MIA);
+  const other = await make("Other post");
+  expect((await post(other, { action: "publish", version: 1 }, mia)).status).toBe(200);
+  const draft = await make("A draft");
+  const body = [
+    "# Numbers", "", "{/* AUTHOR NOTE", "over two lines */}", "",
+    '<Stat label="Users" value="12" />', "", '<Callout tone="info">Mind the **gap**.</Callout>', "", '<Table data="rows.json" />', "",
+    "```mermaid", "flowchart TD", "  a --> b", "```", "", "```js", "f({/* kept in code */});", "[code](/a/abc123)", "```", "", "Inline `{/* kept too */}` and ![A](assets/a.png).", "",
+    `See [the other](/a/${other}#top), [the draft](/a/${draft}) and <a href="/a/${other}">this</a>.`, "",
+  ].join("\n");
+  const notes = `---\nowner: HIDDEN\n---\n\nMore <!-- HIDDEN --> [words](/a/${draft}), \`<!-- kept -->\`.\n`;
+  const files = { "index.mdx": body, "notes.md": notes, "data/rows.json": '[{"plan":"Team","cost":12}]' };
+  const r = await h.hub.create({ title: "Numbers", description: "What it adds up to", files, owner: MIA });
+  if (!r.ok) throw new Error(JSON.stringify(r.errors));
+  h.hub.putAsset(r.id, "assets/a.png", "image/png", PNG);
+  const agent = { Accept: "text/markdown, text/html;q=0.9, */*;q=0.8" };
+  expect((await fetchAs(`${SITE}/posts/numbers/`, { headers: agent })).status).toBe(404);
+  expect((await post(r.id, { action: "publish", version: 1 }, mia)).status).toBe(200);
+  await h.hub.writeFiles(r.id, { "index.mdx": "# Numbers\n\nDRAFT words\n", "data/rows.json": '[{"plan":"DRAFT"}]' });
+  h.hub.putAsset(r.id, "assets/b.png", "image/png", PNG);
+  h.hub.updateMeta(r.id, { title: "DRAFT title" });
+
+  const res = await fetchAs(`${SITE}/posts/numbers/`, { headers: agent });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+  const text = await res.text();
+  expect(text).toStartWith(`# Numbers\n\n> From ${SITE}/posts/numbers/\n>\n> Version 1, published `);
+  // Every block and component is there as written, with the data it shows and where its files are.
+  for (const part of [
+    '<Stat label="Users" value="12" />', '<Callout tone="info">Mind the **gap**.</Callout>', '<Table data="rows.json" />', "```mermaid\nflowchart TD\n  a --> b\n```",
+    "f({/* kept in code */});\n[code](/a/abc123)", "More  words, `<!-- kept -->`.", "`{/* kept too */}`", '### File: data/rows.json\n\n```json\n[{"plan":"Team","cost":12}]\n```', `- \`assets/a.png\` (image/png, 11 B): ${SITE}/posts/numbers/assets/a.png`,
+    `See [the other](${SITE}/posts/other-post/#top), the draft and <a href="${SITE}/posts/other-post/">this</a>.`,
+  ]) expect(text).toContain(part);
+  for (const hidden of ["DRAFT", "AUTHOR NOTE", "HIDDEN", "b.png", draft, MIA]) expect(text).not.toContain(hidden);
+
+  // The page itself is unchanged for a browser, and both say the answer depends on Accept.
+  const page = await fetchAs(`${SITE}/posts/numbers/`, { headers: { Accept: "text/html,*/*;q=0.8" } });
+  expect(page.headers.get("Content-Type")).toContain("text/html");
+  for (const answer of [res, page]) expect(answer.headers.get("Vary")).toBe("Accept");
+  expect((await fetchAs(`${SITE}/`, { headers: agent })).headers.get("Content-Type")).toContain("text/html");
+  expect((await post(r.id, { action: "unpublish" }, mia)).status).toBe(200);
+  expect((await fetchAs(`${SITE}/posts/numbers/`, { headers: agent })).status).toBe(404);
+});
+
 test("a site's domain serves its public addresses and nothing of the workspace; no session is read or set", async () => {
   const id = await make();
   const mia = await session(MIA);

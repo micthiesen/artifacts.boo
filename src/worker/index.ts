@@ -50,7 +50,7 @@ import { checkLayout } from "./layout.ts";
 import { exportRun, latestManifest } from "./snapshot.ts";
 import { DATA_TABLES } from "./tables.ts";
 import { PasskeyError, registrationOptions, signInOptions, verifyRegistration, verifySignIn } from "./passkeys.ts";
-import { artifactMarkdown } from "./markdown.ts";
+import { artifactMarkdown, wantsMarkdown } from "./markdown.ts";
 export { isTestAddress };
 import {
   b64url,
@@ -715,13 +715,12 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
   // The artifact as Markdown, for agents that can't use MCP: at its .md address, or at its own to a client that asks
   // for Markdown, as coding agents' fetch tools do and browsers don't. Same access as the page.
   const accept = request.headers.get("Accept") ?? "";
-  const wantsMarkdown = request.method === "GET" && /\btext\/markdown\b/i.test(accept);
-  const md = /^\/a\/([a-z0-9]+)\.md$/.exec(path) ?? (wantsMarkdown ? /^\/a\/([a-z0-9]+)$/.exec(path) : null);
+  const md = /^\/a\/([a-z0-9]+)\.md$/.exec(path) ?? (wantsMarkdown(request) ? /^\/a\/([a-z0-9]+)$/.exec(path) : null);
   if (md) {
     const id = md[1];
     const here = session.only === id ? session : viewer;
     if (!(await hub.roleFor(id, here.email))) {
-      if (!here.email && !wantsMarkdown && accept.includes("text/html")) return signIn(path);
+      if (!here.email && !wantsMarkdown(request) && accept.includes("text/html")) return signIn(path);
       return new Response(here.email
         ? "This artifact isn't shared with you, or it doesn't exist.\n"
         : "This artifact is private. Open it in a browser and use \"Copy as Markdown for AI\" in your account menu, or ask its owner for a public link.\n", {
@@ -915,6 +914,12 @@ async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute):
           },
         }),
       );
+    }
+    // To a client that asks for Markdown, as in a workspace. If a file of the published version can't be read, it gets the page.
+    if (wantsMarkdown(request)) {
+      // No browser asks for it, so whatever name it goes by this isn't a person's view.
+      const text = await hub.siteMarkdown(kind, slug, origin, view && { ...view, bot: view.bot ?? "ai" });
+      if (text !== null) return finish(new Response(text, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "no-cache", Vary: "Accept" } }));
     }
     const page = await hub.sitePage(kind, slug, view);
     return page ? finish(sitePostPage(origin, apex, page)) : missing();
