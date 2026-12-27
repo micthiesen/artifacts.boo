@@ -255,7 +255,12 @@ event. A user who wants an answer uses `support_report`.
   error message can remain), the version and the browser family. Repeats
   within a few seconds are counted once, so counts are approximate.
 - **Browser:** errors in artifacts.boo's own pages are sent from the page,
-  a few per page view and per network an hour. Errors inside artifacts
+  a few per page view and per network an hour, with where in our own
+  scripts they happened (`shell.js:1:2345@<build>`; the build is the
+  asset hash `bun run build` prints, so building the commit deployed then
+  makes the same file) or `outside` for code we didn't ship,
+  such as an extension or a script the browser app adds. The place doesn't
+  split groups, since it moves with every build. Errors inside artifacts
   aren't, because they go to the artifact's owner instead.
 - **Error pages** show the code and a **Report this** link, which opens
   Help & feedback with the code attached.

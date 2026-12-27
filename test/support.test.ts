@@ -279,6 +279,35 @@ test("product errors group by fingerprint, keep no addresses or tokens, and can 
   expect((await call("support", OP, "support_errors", {})).text).toContain(a);
 });
 
+test("a page's error keeps where in our own scripts it happened, and nothing else about where", async () => {
+  const send = (message: string, source: unknown, ip: string) =>
+    worker.fetch(
+      new Request(`${APEX}/api/client-error`, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip }, body: JSON.stringify({ message, place: "/a/aabcdefghijkl", source }) }),
+      env as never,
+      ctx,
+    );
+  const sources = (word: string) => h.directory.errorGroups().filter((g) => g.message.includes(word)).map((g) => g.sources);
+  await send("TypeError: first", "shell.js:1:2345@0123456789ab", "1.1.1.1");
+  await send("TypeError: second", "outside", "1.1.1.2");
+  await send("TypeError: third", "https://acme.artifacts.test/a/aabcdefghijkl?token=1", "1.1.1.3");
+  await send("TypeError: fourth", undefined, "1.1.1.4");
+  expect([sources("first"), sources("second"), sources("third"), sources("fourth")]).toEqual([[["shell.js:1:2345@0123456789ab"]], [["outside"]], [[]], [[]]]);
+  // Another place doesn't split the group, and a hit without one keeps what's there.
+  const { fp } = h.directory.errorGroups().find((g) => g.message.includes("fourth"))!;
+  const again = { fp, kind: "client", place: "/a/<id>", message: "TypeError: fourth", version: "v", browser: "Safari on iOS" };
+  h.directory.recordErrorGroup({ ...again, source: "outside" });
+  h.directory.recordErrorGroup({ ...again, source: "shell.js:1:9@0123456789ab" });
+  h.directory.recordErrorGroup(again);
+  expect(h.directory.errorGroups({ fp })[0]).toMatchObject({ count: 4, sources: ["outside", "shell.js:1:9@0123456789ab"] });
+  expect((await call("support", OP, "support_errors", {})).text).toContain("in outside shell.js:1:9@0123456789ab");
+});
+
+test("browsers on iOS are told apart, though all of them also say Safari", async () => {
+  const { browserOf } = await import("../src/worker/support.ts");
+  const ua = (app: string) => browserOf(`Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${app} Mobile/15E148 Safari/604.1`);
+  expect([ua("Version/26.0"), ua("FxiOS/145.0"), ua("CriOS/143.0.0.0"), ua("Version/18.0 EdgiOS/143.0.0.0")]).toEqual(["Safari on iOS", "Firefox on iOS", "Chrome on iOS", "Edge on iOS"]);
+});
+
 test("five requests a day per person; the web form sends one too, and lists yours", async () => {
   for (let i = 0; i < 5; i++) expect((await call("acme", ANA, "support_report", { kind: "question", title: `Q${i}`, details: "?" })).error).toBe(false);
   expect((await call("acme", ANA, "support_report", { kind: "question", title: "Q6", details: "?" })).text).toContain("a lot of requests today");

@@ -42,6 +42,7 @@ import {
 import { prepareChannel, sendToChannel, type ChannelType } from "./notify.ts";
 import { isTestAddress, sendCode, sendInvite } from "./mail.ts";
 import { ops } from "./ops.ts";
+import { ERROR_SOURCE } from "../shared/error-source.ts";
 import { addNote, approveAnnouncement, browserOf, caseInternal, caseUrl, isOperator, openCase, placeOf, recordProductError, SUPPORT_SLUG, supportHub, SupportError, type CaseKind } from "./support.ts";
 import { publicMessage } from "./errors.ts";
 import { isPaidPlan, isPlan, PAID_PLANS, PLAN_ORDER, PLANS, type PaidPlanId } from "./plans.ts";
@@ -342,11 +343,13 @@ async function inboxRoute(request: Request, url: URL, env: Env, viewer: { email:
 
 /** An error in one of our own pages (never an artifact's): grouped with the same ones, a few per network an hour. */
 async function clientError(request: Request, env: Env): Promise<Response> {
-  const body = (await request.json().catch(() => null)) as { message?: unknown; place?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { message?: unknown; place?: unknown; source?: unknown } | null;
   if (!body || typeof body.message !== "string" || !body.message.trim()) return new Response(null, { status: 204 });
   if (!(await directory(env).allowReport(request.headers.get("CF-Connecting-IP") ?? "unknown", "client-error"))) return new Response(null, { status: 204 });
   const place = typeof body.place === "string" ? body.place : "/";
-  await recordProductError(env, { kind: "client", place, message: body.message.slice(0, 1000), browser: browserOf(request.headers.get("User-Agent")) });
+  // Anyone can send this: only a script's name, position and build, or "outside", is kept.
+  const source = typeof body.source === "string" && ERROR_SOURCE.test(body.source) ? body.source : undefined;
+  await recordProductError(env, { kind: "client", place, message: body.message.slice(0, 1000), browser: browserOf(request.headers.get("User-Agent")), source });
   return new Response(null, { status: 204 });
 }
 

@@ -121,7 +121,7 @@ export type SupportCase = {
 export type CaseNote = { at: string; by: string; text: string };
 /** One line of a case's log. `actor` is an email, "agent" (the operator's assistant) or "system". */
 export type CaseEvent = { at: string; actor: string; event: string; status?: string };
-export type ErrorGroup = { fp: string; kind: string; place: string; message: string; count: number; firstAt: string; lastAt: string; versions: string[]; browsers: string[]; cases: number[] };
+export type ErrorGroup = { fp: string; kind: string; place: string; message: string; count: number; firstAt: string; lastAt: string; versions: string[]; browsers: string[]; /** Where in our own scripts (src/shared/error-source.ts), or "outside"; empty for server errors. */ sources: string[]; cases: number[] };
 export type NewFeedback = {
   email: string;
   workspace: string | null;
@@ -460,6 +460,8 @@ const MIGRATIONS: Migration[] = [
         WHEN status IN ('resolved', 'wont_fix', 'duplicate') THEN 'closed'
         ELSE 'in_progress' END;
     `),
+  // Where in our own scripts a page's error happened. Groups from before have none.
+  (sql) => sql.exec(`ALTER TABLE error_groups ADD COLUMN sources TEXT`),
 ];
 
 export class Directory extends DurableObject {
@@ -969,25 +971,26 @@ export class Directory extends DurableObject {
   // ---- error groups ------------------------------------------------------------------
 
   /** One more occurrence of a product error: counted under its fingerprint, with the versions and browsers it's seen on. */
-  recordErrorGroup(e: { fp: string; kind: string; place: string; message: string; version: string; browser: string }): { fp: string; count: number; first: boolean } {
+  recordErrorGroup(e: { fp: string; kind: string; place: string; message: string; version: string; browser: string; source?: string }): { fp: string; count: number; first: boolean } {
     const now = new Date().toISOString();
-    const row = this.sql.exec(`SELECT count, versions, browsers FROM error_groups WHERE fp = ?`, e.fp).toArray()[0];
-    const add = (json: string | undefined, v: string) => {
+    const row = this.sql.exec(`SELECT count, versions, browsers, sources FROM error_groups WHERE fp = ?`, e.fp).toArray()[0];
+    const add = (json: string | null | undefined, v: string) => {
       const list = json ? (JSON.parse(json) as string[]) : [];
       return JSON.stringify(list.includes(v) ? list : [...list, v].slice(-10));
     };
     if (row) {
       this.sql.exec(
-        `UPDATE error_groups SET count = count + 1, last_at = ?, versions = ?, browsers = ? WHERE fp = ?`,
+        `UPDATE error_groups SET count = count + 1, last_at = ?, versions = ?, browsers = ?, sources = ? WHERE fp = ?`,
         now,
         add(row.versions as string, e.version),
         add(row.browsers as string, e.browser),
+        e.source ? add(row.sources as string | null, e.source) : row.sources,
         e.fp,
       );
       return { fp: e.fp, count: (row.count as number) + 1, first: false };
     }
     this.sql.exec(
-      `INSERT INTO error_groups (fp, kind, place, message, count, first_at, last_at, versions, browsers) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+      `INSERT INTO error_groups (fp, kind, place, message, count, first_at, last_at, versions, browsers, sources) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
       e.fp,
       e.kind,
       e.place.slice(0, 200),
@@ -996,6 +999,7 @@ export class Directory extends DurableObject {
       now,
       JSON.stringify([e.version]),
       JSON.stringify([e.browser]),
+      e.source ? JSON.stringify([e.source]) : null,
     );
     this.sql.exec(`DELETE FROM error_groups WHERE fp IN (SELECT fp FROM error_groups ORDER BY last_at DESC LIMIT -1 OFFSET ?)`, ERROR_GROUPS_KEEP);
     return { fp: e.fp, count: 1, first: true };
@@ -1015,6 +1019,7 @@ export class Directory extends DurableObject {
       lastAt: r.last_at as string,
       versions: JSON.parse(r.versions as string) as string[],
       browsers: JSON.parse(r.browsers as string) as string[],
+      sources: r.sources ? (JSON.parse(r.sources as string) as string[]) : [],
       cases: this.sql.exec(`SELECT n FROM support_cases WHERE error_group = ?`, r.fp).toArray().map((c) => c.n as number),
     }));
   }

@@ -724,7 +724,8 @@ export function placeOf(path: string): string {
 export function browserOf(ua: string | null): string {
   if (!ua) return "unknown";
   const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "other";
-  const name = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "other";
+  // On iPhones and iPads the others say EdgiOS, FxiOS and CriOS beside Safari's own name.
+  const name = /Edg(iOS)?\//.test(ua) ? "Edge" : /(Firefox|FxiOS)\//.test(ua) ? "Firefox" : /(Chrome|CriOS)\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "other";
   return `${name} on ${os}`;
 }
 
@@ -734,7 +735,7 @@ export function browserOf(ua: string | null): string {
 const recent = new Map<string, number>();
 const RECENT_MS = 10_000;
 
-export async function recordProductError(env: SupportEnv, e: { kind: "server" | "client"; place: string; message: string; browser: string }): Promise<string> {
+export async function recordProductError(env: SupportEnv, e: { kind: "server" | "client"; place: string; message: string; browser: string; source?: string }): Promise<string> {
   const place = scrub(placeOf(e.place.split(/[?#]/)[0]));
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${e.kind}\n${place}\n${shape(e.message)}`)));
   const fp = `e${Array.from(bytes.slice(0, 5), (b) => b.toString(16).padStart(2, "0")).join("")}`;
@@ -743,7 +744,7 @@ export async function recordProductError(env: SupportEnv, e: { kind: "server" | 
   if (recent.size > 500) recent.clear();
   recent.set(fp, Date.now());
   try {
-    const r = await dir(env).recordErrorGroup({ fp, kind: e.kind, place, message: scrub(e.message), version: APP_VERSION, browser: e.browser });
+    const r = await dir(env).recordErrorGroup({ fp, kind: e.kind, place, message: scrub(e.message), version: APP_VERSION, browser: e.browser, ...(e.source ? { source: e.source } : {}) });
     // Only our own failures go in the ops log: anyone can send a browser error, and they mustn't push real events out.
     if (r.first && e.kind === "server") await ops(env, { kind: "product_error", message: `New server error at ${place}: ${scrub(e.message).slice(0, 200)}`, detail: { error: fp } });
   } catch (err) {
