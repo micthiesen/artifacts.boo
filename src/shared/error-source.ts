@@ -24,8 +24,8 @@ export function errorSource(error: unknown, origin: string, at?: { filename?: st
   for (const line of frames.split("\n")) {
     // Safari writes a frame of an injected script as "fn@", with no address; skipping it would blame our caller.
     if (line.endsWith("@")) return "outside";
-    // "fn@url:1:2" in Safari and Firefox, "at fn (url:1:2)" or "at url:1:2" in Chrome. Built-in functions have no position.
-    const m = /(?:^|@|\(|\bat |\basync )([^@()\s]*):(\d+):(\d+)\)?$/.exec(line.trim());
+    // "fn@url:1:2" in Safari and Firefox, "at fn (url:1:2)", "at url:1:2" or "at eval (eval at …, <anonymous>:1:2)" in Chrome. Built-in functions have no position.
+    const m = /([^@()\s]*):(\d+):(\d+)\)?$/.exec(line.trim());
     if (m) return sourceOf(m[1]!, m[2]!, m[3]!, origin);
   }
   return null;

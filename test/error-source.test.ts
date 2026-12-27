@@ -24,6 +24,7 @@ test("anything else is outside, with no address, id or name kept", () => {
   expect(from(`check@user-script:3:12:34\nconnect@${SHELL}:1:9`)).toBe("outside");
   expect(from(`hook@\nconnect@${SHELL}:1:9`)).toBe("outside");
   expect(from("@\nglobal code@")).toBe("outside");
+  expect(from(`TypeError: x\n    at eval (eval at run (${SHELL}:1:9), <anonymous>:1:30)\n    at ${SHELL}:1:9`)).toBe("outside");
 });
 
 test("nothing is claimed when the browser doesn't say, and a message is never read as a place", () => {
