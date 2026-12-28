@@ -103,6 +103,21 @@ test("data warnings: wrong-case-free missing columns, Notion placeholders, markd
   expect(w.find((x) => x.startsWith('Table data="boards.json"'))).toContain("(Price)");
 });
 
+test("data warnings: a file whose name is computed isn't called unused; one named outright elsewhere doesn't hide it", async () => {
+  const { dataWarnings } = await import("../src/worker/compile.ts");
+  const unused = (code: string) => dataWarnings({ "app.tsx": code }, { "data/clips-1.json": { a: "AAAA" } }).filter((w) => w.includes("isn't used"));
+  for (const code of [
+    "useData(name)",
+    "useData<Clip[]>(name)",
+    "useData<Record<string, string>>(`clips-${n}.json`)",
+    'useData<Clip>("clips-" + n + ".json")',
+    "<Table data={`clips-${n}.json`} />",
+    "const file = `clips-${n}.json`; <Table data={file} />",
+    '<Table data={"clips-" + n + ".json"} />',
+  ]) expect(unused(code)).toEqual([]);
+  for (const code of ['useData("other.json")', "useData<Record<string, string>>('other.json')", "<Table data={rows} />", "// call useData() here"]) expect(unused(code)).toHaveLength(1);
+});
+
 test("data warnings: a Notes box whose placeholder lists fields is a log, so a Ledger is suggested", async () => {
   const { dataWarnings } = await import("../src/worker/compile.ts");
   const warn = (placeholder: string) => dataWarnings({ "index.mdx": `<Notes id="log" placeholder="${placeholder}" />` }, {});

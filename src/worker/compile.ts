@@ -800,7 +800,11 @@ const DEFAULT_DATA: Record<string, string> = { "sources.json": "(?:Sources|Cite)
 export function dataWarnings(code: Record<string, string>, data: Record<string, JsonValue>): string[] {
   const out: string[] = [];
   const source = Object.values(code).join("\n");
-  const dynamicData = /useData\(\s*[^"'\s)]/.test(source);
+  // A useData(…) left once those naming one file outright are gone, or a file name put together from parts. The
+  // repeats are bounded so that no source, however odd, makes these slow.
+  const dynamicData =
+    /\buseData\s{0,20}(?:<|\(\s{0,20}[^\s)])/.test(source.replace(/\buseData\s{0,20}(?:<[^()]{0,300}?>\s{0,20})?\(\s{0,20}(["'`])[^"'`$\n]{0,200}\1\s{0,20},?\s{0,20}\)/g, "")) ||
+    /\$\{[^`\n]{0,200}\.json`|\+\s{0,20}["'`][^"'`\n]{0,200}\.json["'`]/.test(source);
   for (const [path, value] of Object.entries(data)) {
     const name = path.slice("data/".length);
     const json = JSON.stringify(value);
@@ -808,7 +812,7 @@ export function dataWarnings(code: Record<string, string>, data: Record<string, 
     const tabled = new RegExp(`<Table\\b[^>]*\\bdata=["'](data/)?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(source);
     if (tabled && /"__(YES|NO)__"/.test(json)) out.push(`${path} has Notion's "__YES__"/"__NO__" placeholders, shown literally: use true/false`);
     if (tabled && /"[^"]*\*\*[^"*]+\*\*[^"]*"/.test(json)) out.push(`${path} has **markdown** inside values, which a Table shows literally: keep values plain`);
-    // Only when every useData() names its file literally; a computed name could be using this one. A component
+    // Only when every file is named literally; a computed name could be using this one. A component
     // with no data prop reads its default file (<Sources /> reads sources.json).
     const byDefault = Object.entries(DEFAULT_DATA).some(([file, tag]) => file === name && new RegExp(`<${tag}\\b(?![^>]*\\bdata=)`).test(source));
     // A <Findings> file names its inventory's rows in "inventory.data".

@@ -122,6 +122,28 @@ test("only a signed-in owner or admin on the artifact's page publishes: no agent
   expect(await live()).toEqual([]);
 });
 
+test("uploaded audio answers Range requests, in the workspace and on the site, as an iPhone needs to play it", async () => {
+  const id = await make();
+  h.hub.putAsset(id, "assets/clip.m4a", "audio/mp4", new TextEncoder().encode("0123456789"));
+  expect((await post(id, { action: "publish", version: 1 }, await session(MIA))).status).toBe(200);
+  const token = await signToken(h.env.SESSION_SECRET, "frame", 600, { id, e: MIA, w: "acme" });
+  for (const url of [`${ACME}/asset/${id}/assets/clip.m4a?t=${token}`, `${SITE}/posts/hello-there/assets/clip.m4a`]) {
+    const get = async (headers: Record<string, string> = {}) => {
+      const r = await fetchAs(url, { headers });
+      return [r.status, r.headers.get("Content-Range"), await r.text()];
+    };
+    const whole = await fetchAs(url);
+    expect([whole.status, whole.headers.get("Accept-Ranges"), whole.headers.get("Content-Type")]).toEqual([200, "bytes", "audio/mp4"]);
+    expect(await get({ Range: "bytes=0-1" })).toEqual([206, "bytes 0-1/10", "01"]);
+    expect(await get({ Range: "bytes=4-" })).toEqual([206, "bytes 4-9/10", "456789"]);
+    expect(await get({ Range: "bytes=8-99" })).toEqual([206, "bytes 8-9/10", "89"]);
+    expect(await get({ Range: "bytes=-3" })).toEqual([206, "bytes 7-9/10", "789"]);
+    expect(await get({ Range: "bytes=10-" })).toEqual([416, "bytes */10", ""]);
+    for (const Range of ["bytes=0-1,4-5", "bytes=5-2", "bytes=-", "items=0-1"]) expect(await get({ Range })).toEqual([200, null, "0123456789"]);
+    expect(await get({ Range: "bytes=0-1", "If-Range": '"x"' })).toEqual([200, null, "0123456789"]);
+  }
+});
+
 test("the site serves the published version only: a later save, upload or answer never reaches it", async () => {
   const id = await make();
   h.hub.putAsset(id, "assets/a.png", "image/png", PNG);
@@ -360,6 +382,8 @@ test("images added from the page reach the agent, and the agent's tools say what
   expect((await call("artifact_asset", { id, path: "assets/Photo-1.png", view: true })).images).toMatchObject([{ mimeType: "image/png" }]);
   const activity = (await call("artifact_activity", { id })).text;
   expect(activity).toContain(`${MIA} added assets/Photo-1.png (image/png, 11 bytes) from the page`);
+  // Browsers won't play a file served as application/octet-stream.
+  expect((await call("artifact_asset", { id, path: "assets/clip.m4a", base64: btoa("0123") })).text).toContain("audio/mp4");
 
   // Not published: the tools say so; published: where, and which version; after a save: that it is a draft.
   expect((await call("artifact_read", { id })).text).toContain("site: not published to https://blog.example.org/");

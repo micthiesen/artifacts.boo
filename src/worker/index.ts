@@ -5,6 +5,7 @@
 import type { BrowserRunBinding } from "./browser.ts";
 import { soundsCookieScope } from "../shared/sound.ts";
 import { OAuthProvider, AuthorizationError, CimdFetchError, getOAuthApi, type OAuthHelpers, type OAuthProviderOptions } from "@cloudflare/workers-oauth-provider";
+import { fileResponse } from "./file-response.ts";
 import { ASSET_MAX_BYTES, handleMcp, runOwnerTool, type Ctx } from "./mcp.ts";
 import {
   adminPage,
@@ -703,16 +704,7 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     if (!claims || claims.id !== asset[1] || claims.w !== slug) return new Response("asset link expired; reload the page", { status: 403 });
     const file = claims.s ? await hub.siteAsset({ id: asset[1] }, asset[2]) : await hub.asset(asset[1], asset[2]);
     if (!file) return new Response("not found", { status: 404 });
-    return new Response(file.data, {
-      headers: {
-        "Content-Type": file.contentType,
-        // SVGs and HTML can't run script or reach anything when opened directly.
-        "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, max-age=600",
-        "Cross-Origin-Resource-Policy": "cross-origin",
-      },
-    });
+    return fileResponse(request, file, "private, max-age=600");
   }
 
   // The artifact as Markdown, for agents that can't use MCP: at its .md address, or at its own to a client that asks
@@ -904,19 +896,8 @@ async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute):
       if (at[4].includes("..")) return finish(new Response("not found", { status: 404 }));
       const file = await hub.siteAsset({ kind, slug }, at[4]);
       if (!file) return finish(new Response("not found", { status: 404 }));
-      return finish(
-        new Response(file.data, {
-          headers: {
-            "Content-Type": file.contentType,
-            // SVGs and HTML can't run script or reach anything when opened directly.
-            "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-            "X-Content-Type-Options": "nosniff",
-            // Publishing again may replace a file under the same name.
-            "Cache-Control": "public, max-age=300",
-            "Cross-Origin-Resource-Policy": "cross-origin",
-          },
-        }),
-      );
+      // Publishing again may replace a file under the same name.
+      return finish(fileResponse(request, file, "public, max-age=300"));
     }
     // To a client that asks for Markdown, as in a workspace. If a file of the published version can't be read, it gets the page.
     if (wantsMarkdown(request)) {

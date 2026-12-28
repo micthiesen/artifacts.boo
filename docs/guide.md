@@ -49,7 +49,19 @@ so they need no account.
 - **Read aloud:** readers can press Listen to hear the page in the ghost's voice. It reads what the page shows, block by block: tables as "A table of N rows" with their columns, charts and diagrams by their title, a scene by its title and description, code blocks as "A code block". Mark decoration with `aria-hidden="true"` and anything that shouldn't be read with `data-speak="skip"`.
 - **Motion:** animate only to show something changing: an item arriving, leaving or moving. Never animate on load, on scroll, or for decoration. Animate `transform` and `opacity`, and use the duration tokens: `duration-(--motion-fast)` for hover and colour, `duration-(--motion-base)` for things opening, closing, appearing and leaving, `duration-(--motion-slow)` for panels, with `ease-(--motion-ease)`. Plain `transition-colors` already uses the fast one. Things that open and close use CSS transitions, not keyframe animations, so a quick close reverses smoothly. Motion is switched off for readers who ask for reduced motion.
 - **Keys:** readers have vim-style keys (j and k move between blocks, ? lists them). They never act while someone types in a field or works a widget that owns its keys (a listbox, grid, slider, tabs, menu or dialog). If your app reads letter keys itself, give its area one of those roles or call `e.preventDefault()` on the keys you handle, in a handler on an element or the document, not on `window`.
-- **Sound:** don't play sounds or audio. The stateful components already give feedback: your own sends and approvals land with a cue, and other people's votes, ticks, comments and decisions glow as they arrive, with a quiet sound for readers who turned sounds on.
+- **Audio:** only recordings the page is about (a pronunciation, a birdsong, a voice memo), and only when the reader taps play. Use m4a (AAC) or mp3, which play everywhere; Ogg and WebM may not on an iPhone. For short clips, keep the base64 in `data/*.json` (512 KB a file, 2 MB for the whole artifact, so split a set over a few files; mono at 48 to 64 kbps is plenty for speech, about 10 KB a second in base64) and play them all through one shared element, called straight from the tap, because an iPhone refuses audio that starts later:
+  ```tsx
+  const player = new Audio();
+  let url = "";
+  function play(base64: string) {
+    URL.revokeObjectURL(url);
+    url = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type: "audio/mp4" })); // mp3: "audio/mpeg"
+    player.src = url;
+    player.play().catch(() => {}); // another tap interrupted it
+  }
+  ```
+  Don't use an uploaded file (`artifact_asset`) for something played on tap: in a workspace its address stops working 10 minutes after the page was opened. Label each play button with what it plays.
+- **Sound:** never add sound effects or background audio. The stateful components already give feedback: your own sends and approvals land with a cue, and other people's votes, ticks, comments and decisions glow as they arrive, with a quiet sound for readers who turned sounds on.
 
 ## Storage
 

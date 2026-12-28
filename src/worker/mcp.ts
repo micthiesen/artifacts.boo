@@ -213,8 +213,9 @@ export const ASSET_MAX_BYTES = 1.5 * 1024 * 1024;
 
 const TYPES: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-  avif: "image/avif", ico: "image/x-icon", mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", pdf: "application/pdf",
-  csv: "text/csv", txt: "text/plain",
+  avif: "image/avif", ico: "image/x-icon", pdf: "application/pdf", csv: "text/csv", txt: "text/plain",
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+  mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac",
 };
 function guessType(path: string): string {
   return TYPES[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
@@ -828,7 +829,7 @@ export const TOOLS: Tool[] = [
     name: "artifact_asset",
     title: "artifacts.boo: images and files",
     description:
-      'artifacts.boo: upload (base64) or delete an image or other file used by an artifact, e.g. path "assets/logo.png"; list: true lists the uploaded files; view: true returns the image at path so you can look at it before placing it or writing its alt text. Reference one in MDX as ![alt](assets/logo.png) or in code with useAsset("assets/logo.png"). External image URLs are blocked, so upload images instead. People can add images from the artifact\'s page too; artifact_activity says which paths arrived and from whom. Max 1.5 MB each, 20 MB per artifact. Owner or workspace admin only.',
+      'artifacts.boo: upload (base64) or delete an image or other file used by an artifact, e.g. path "assets/logo.png"; list: true lists the uploaded files; view: true returns the image at path so you can look at it before placing it or writing its alt text. Reference one in MDX as ![alt](assets/logo.png) or in code with useAsset("assets/logo.png"). External image URLs are blocked, so upload images instead. For audio clips, read "Audio" in the guide first. People can add images from the artifact\'s page too; artifact_activity says which paths arrived and from whom. Max 1.5 MB each, 20 MB per artifact. Owner or workspace admin only.',
     inputSchema: {
       type: "object",
       properties: {
