@@ -52,7 +52,7 @@ import { checkLayout } from "./layout.ts";
 import { exportRun, latestManifest } from "./snapshot.ts";
 import { DATA_TABLES } from "./tables.ts";
 import { PasskeyError, registrationOptions, signInOptions, verifyRegistration, verifySignIn } from "./passkeys.ts";
-import { artifactMarkdown, wantsMarkdown } from "./markdown.ts";
+import { artifactMarkdown, markdownLink, wantsMarkdown } from "./markdown.ts";
 export { isTestAddress };
 import {
   b64url,
@@ -774,7 +774,7 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
     const request_ = slug === SUPPORT_SLUG ? await directory(env).supportCaseByArtifact(id) : null;
     const conversation = request_ ? ((await hub.conversationOf(id)) ?? undefined) : undefined;
     const internal = request_ && isOperator(env, here.email) ? await caseInternal(env, request_) : undefined;
-    return shellPage(
+    const res = shellPage(
       {
         artifactId: id,
         title: meta.title,
@@ -801,6 +801,8 @@ async function workspaceRoute(request: Request, env: Env): Promise<Response> {
       // Anyone outside the workspace can report what they were sent; it sits outside the frame, so a page can't hide it.
       member ? undefined : `${apexOrigin(env)}/report?url=${encodeURIComponent(`${url.origin}/a/${id}`)}`,
     );
+    res.headers.set("Link", markdownLink(`/a/${id}.md`));
+    return res;
   }
 
   return messagePage("Not found", "There's nothing here.", 404, undefined, brand);
@@ -886,27 +888,36 @@ async function siteRoute(request: Request, url: URL, env: Env, site: SiteRoute):
       if (!bytes) return finish(new Response("not found", { status: 404 }));
       return finish(new Response(bytes, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400" } }));
     }
-    const at = /^\/(posts\/)?([a-z0-9]+(?:-[a-z0-9]+)*)(\/(assets\/[A-Za-z0-9_][A-Za-z0-9_.\/-]*)?)?$/.exec(path);
+    const at = /^\/(posts\/)?([a-z0-9]+(?:-[a-z0-9]+)*)(\/(assets\/[A-Za-z0-9_][A-Za-z0-9_.\/-]*|index\.md)?)?$/.exec(path);
     if (!at || (!at[1] && RESERVED_PAGE_SLUGS.has(at[2]))) return missing();
     const kind = at[1] ? "post" : "page";
     const slug = at[2];
     // One address per page: the form without the slash moves to the one with it.
     if (!at[3]) return moved(`${origin}${sitePath(kind, slug)}${url.search}`);
-    if (at[4]) {
+    const markdown = at[4] === "index.md";
+    if (at[4] && !markdown) {
       if (at[4].includes("..")) return finish(new Response("not found", { status: 404 }));
       const file = await hub.siteAsset({ kind, slug }, at[4]);
       if (!file) return finish(new Response("not found", { status: 404 }));
       // Publishing again may replace a file under the same name.
       return finish(fileResponse(request, file, "public, max-age=300"));
     }
-    // To a client that asks for Markdown, as in a workspace. If a file of the published version can't be read, it gets the page.
-    if (wantsMarkdown(request)) {
-      // No browser asks for it, so whatever name it goes by this isn't a person's view.
+    // At its index.md, or to a client that asks for Markdown, as in a workspace. If a file of the published version
+    // can't be read, the client that asked gets the page.
+    if (markdown || wantsMarkdown(request)) {
+      // Whatever name it goes by, this isn't a person reading the page.
       const text = await hub.siteMarkdown(kind, slug, origin, view && { ...view, bot: view.bot ?? "ai" });
-      if (text !== null) return finish(new Response(text, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "no-cache", Vary: "Accept" } }));
+      if (text !== null) {
+        // Search engines list the page, not this copy of it.
+        return finish(new Response(text, { headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "no-cache", Vary: "Accept", ...(markdown ? { "X-Robots-Tag": "noindex" } : {}) } }));
+      }
+      if (markdown) return missing();
     }
     const page = await hub.sitePage(kind, slug, view);
-    return page ? finish(sitePostPage(origin, apex, page)) : missing();
+    if (!page) return missing();
+    const res = sitePostPage(origin, apex, page);
+    res.headers.set("Link", markdownLink(`${sitePath(kind, slug)}index.md`));
+    return finish(res);
   } catch (err) {
     console.error(err);
     return finish(new Response("Something went wrong. Try again in a moment.", { status: 500, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } }));

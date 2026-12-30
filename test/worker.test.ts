@@ -393,6 +393,7 @@ test("an artifact reads as Markdown at /a/<id>.md, with the page's access", asyn
   expect(await (await fetchAs(`${ACME}/a/${id}`, { cookie, headers: agent })).text()).toBe(text);
   const page = await fetchAs(`${ACME}/a/${id}`, { cookie, headers: { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" } });
   expect(page.headers.get("Content-Type")).toContain("text/html");
+  expect(page.headers.get("Link")).toBe(`</a/${id}.md>; rel="alternate"; type="text/markdown"`);
   expect((await fetchAs(`${ACME}/a/${id}`, { headers: agent })).status).toBe(401);
   // Signed out: agents get a 401, browsers the sign-in page; someone without access a 403.
   expect((await fetchAs(`${ACME}/a/${id}.md`)).status).toBe(401);

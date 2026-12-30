@@ -260,7 +260,10 @@ then the page shows the frame only and the feed item has no body.
 **Agents get the published source as Markdown.** A post or page answers a
 request whose `Accept` names `text/markdown` with the published version's
 files as one document, as `/a/<id>` does (`src/worker/markdown.ts`):
-components as written, with the data they show. The author's comments and
+components as written, with the data they show. The same text is at
+`index.md` under the page's address, and the `Link` header of each
+artifact, post and page names its Markdown version (llmstxt.org's `rel="alternate"`), so an agent that got
+the HTML can find it. The author's comments and
 frontmatter are left out, and links to artifacts that aren't published
 become plain words. Both answers carry `Vary: Accept`. It counts as a bot's
 view (`ai` when the user agent isn't one the counter knows), since no

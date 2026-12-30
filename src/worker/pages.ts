@@ -367,7 +367,7 @@ export const DESCRIPTION = "Collaborative documents and little apps your agent c
 
 /** A public apex page's description and canonical address, for search engines and link previews. */
 function publicHead(brand: Brand, path: string, description: string, extra = ""): string {
-  return `<meta name="description" content="${escapeHtml(description)}">\n<link rel="canonical" href="${escapeHtml(brand.apex)}${path}">\n${extra}`;
+  return `<meta name="description" content="${escapeHtml(description)}">\n<link rel="canonical" href="${escapeHtml(brand.apex)}${path}">\n<link rel="describedby" href="/llms.txt" type="text/markdown">\n${extra}`;
 }
 
 /** What the front page says about the product to search engines: only what's true (no ratings or reviews). */
@@ -948,7 +948,7 @@ Agents publish small interactive pages (reports, dashboards, polls, checklists, 
 
 Agents connect to a workspace's MCP server at \`https://<workspace>${workspaceSuffix}/mcp\`, with OAuth or a personal agent token from the workspace's settings, and act as that member. Call the \`artifact_guide\` tool first; it returns the agent guide and the component catalog below.
 
-An artifact you can open also reads as Markdown: add \`.md\` to its address, or ask for it with \`Accept: text/markdown\`.
+An artifact you can open also reads as Markdown: add \`.md\` to its address, or ask for it with \`Accept: text/markdown\`. A post on a workspace's site does at \`index.md\` under its address. The \`Link\` header of each artifact and post names its Markdown version.
 
 ## Docs
 

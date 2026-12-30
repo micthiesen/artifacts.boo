@@ -27,6 +27,9 @@ function size(bytes: number): string {
 
 const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** Says where a page's Markdown version is, the way llmstxt.org (v2) has agents look for it. */
+export const markdownLink = (path: string): string => `<${path}>; rel="alternate"; type="text/markdown"`;
+
 /** A client that asks for Markdown, as coding agents' fetch tools do and browsers don't. */
 export const wantsMarkdown = (request: Request): boolean =>
   (request.method === "GET" || request.method === "HEAD") && /\btext\/markdown\b/i.test(request.headers.get("Accept") ?? "");

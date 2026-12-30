@@ -256,6 +256,12 @@ test("an agent that asks for Markdown gets the published version's source, never
   const page = await fetchAs(`${SITE}/posts/numbers/`, { headers: { Accept: "text/html,*/*;q=0.8" } });
   expect(page.headers.get("Content-Type")).toContain("text/html");
   for (const answer of [res, page]) expect(answer.headers.get("Vary")).toBe("Accept");
+  // The page's header names its Markdown address, which answers anyone, and which search engines leave out.
+  expect(page.headers.get("Link")).toBe('</posts/numbers/index.md>; rel="alternate"; type="text/markdown"');
+  const named = await fetchAs(`${SITE}/posts/numbers/index.md`);
+  expect(await named.text()).toBe(text);
+  expect(named.headers.get("X-Robots-Tag")).toBe("noindex");
+  expect((await fetchAs(`${SITE}/posts/nothing/index.md`)).status).toBe(404);
   expect((await fetchAs(`${SITE}/`, { headers: agent })).headers.get("Content-Type")).toContain("text/html");
   expect((await post(r.id, { action: "unpublish" }, mia)).status).toBe(200);
   expect((await fetchAs(`${SITE}/posts/numbers/`, { headers: agent })).status).toBe(404);
