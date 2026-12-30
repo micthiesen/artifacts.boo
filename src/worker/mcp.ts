@@ -576,13 +576,14 @@ export const TOOLS: Tool[] = [
       const matches = await hub.grep(String(args.id), String(args.pattern), args.path as string | undefined);
       // Said, or an agent takes "No matches" for a pattern that never ran as the page being clean.
       const plain = grepPattern(String(args.pattern)).plain
-        ? "\n(Searched as plain text, not as a regex: it isn't a valid one, or it could run too long. A pattern may have one repeat (*, +, ? or {n}), no repeated group and at most 200 characters. Split it into simpler searches.)"
+        ? "Searched as plain text, not as a regex: it isn't a valid one, or it could run too long. A pattern may have one repeat (*, +, ? or {n}), no repeated group and at most 200 characters. Split it into simpler searches."
         : "";
       return {
         text: `${matches.length
           ? `${matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n")}${matches.length >= 50 ? "\n(first 50 matches; narrow the pattern or pass path)" : ""}`
-          : "No matches."}${plain}`,
-        structured: { matches },
+          : "No matches."}${plain && `\n(${plain})`}`,
+        // Some clients show only the structured part.
+        structured: { matches, ...(plain ? { note: plain } : {}) },
       };
     },
   },
@@ -982,11 +983,11 @@ export const TOOLS: Tool[] = [
       const more = next < keys.length ? `\n(${keys.length - next} more keys; pass offset: ${next}, or a narrower prefix)` : "";
       const unsaid = Object.keys(page).some((k) => k.startsWith("decide/")) ? await hub.unsaidAnswers(artifactId) : [];
       const say = unsaid.length
-        ? `\n(The Summary still reads as it did when ${unsaid.length > 3 ? `${unsaid.length} Decisions` : unsaid.map((d) => `Decision "${d}"`).join(", ")} ${unsaid.length > 1 ? "were" : "was"} answered. If you manage this page, make it say what was decided and where the work stands, and the title too if it still asks.)`
+        ? `The Summary still reads as it did when ${unsaid.length > 3 ? `${unsaid.length} Decisions` : unsaid.map((d) => `Decision "${d}"`).join(", ")} ${unsaid.length > 1 ? "were" : "was"} answered. If you manage this page, make it say what was decided and where the work stands, and the title too if it still asks.`
         : "";
       return {
-        text: shown ? `${PEOPLE_SAID}\n${JSON.stringify(page, null, 1)}${more}${say}` : keys.length ? `No keys past offset ${offset} (${keys.length} in all).` : prefix ? `No keys start with "${prefix}".` : "No shared state yet.",
-        structured: { state: page, total: keys.length, offset, more: next < keys.length },
+        text: shown ? `${PEOPLE_SAID}\n${JSON.stringify(page, null, 1)}${more}${say && `\n(${say})`}` : keys.length ? `No keys past offset ${offset} (${keys.length} in all).` : prefix ? `No keys start with "${prefix}".` : "No shared state yet.",
+        structured: { state: page, total: keys.length, offset, more: next < keys.length, ...(say ? { note: say } : {}) },
       };
     },
   },

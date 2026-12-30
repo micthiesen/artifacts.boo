@@ -111,3 +111,19 @@ test("a save after an answer says so while the Summary still reads as it did bef
   h.hub.setState(r.id, { "decide/day": { choice: "Mon", version: 5 } }, OWNER, undefined, { role: "owner" });
   expect(await save("`Tuesday`", "`Monday`")).toEqual([]);
 });
+
+test("the structured result says it too: some clients show nothing else", async () => {
+  const files = { "index.mdx": '# Plan\n\n<Summary>Pick a day.</Summary>\n\n<Decision id="day" question="Which day?" options={["Mon", "Tue"]} />\n' };
+  const r = await h.hub.create({ title: "Plan", files, owner: OWNER });
+  if (!r.ok) throw new Error(JSON.stringify(r.errors));
+  h.hub.setState(r.id, { "decide/day": { choice: "Mon", version: 1 } }, OWNER, undefined, { role: "owner" });
+  const note = async (name: string, args: object) => {
+    const ctx = { hub: h.hub, env: h.env, origin: "https://acme.artifacts.test", person: OWNER, actor: "agent" } as unknown as Ctx;
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { id: r.id, ...args } } });
+    const res = await handleMcp(new Request("https://acme.artifacts.test/mcp", { method: "POST", body }), ctx);
+    return ((await res.json()) as { result: { structuredContent: { note?: string } } }).result.structuredContent.note;
+  };
+  expect(await note("artifact_state", {})).toContain('Decision "day" was answered');
+  expect(await note("artifact_grep", { pattern: "^#{1,2} .*Plan" })).toContain("plain text");
+  expect(await note("artifact_grep", { pattern: "^# plan" })).toBeUndefined();
+});
