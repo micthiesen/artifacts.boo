@@ -258,6 +258,16 @@ test("save warnings for dated headings, hand-written freshness and wide tables",
   expect(plain.some((w) => w.includes("index.md can't hold"))).toBe(true);
   expect(dataWarnings({ "index.md": "# Notes\n\nNothing dated." }, {})).toEqual([]);
 
+  const ticked = (s: string) => dataWarnings({ "index.mdx": s }, {}).filter((w) => w.includes("tick it with artifact_state"));
+  expect(ticked('<Checklist id="a" items={["Done: book the room", "Pay"]} />')).toHaveLength(1);
+  for (const s of ['items={["Get the form done: page 2"]}', 'title="Done: before launch" items={["x"]}', 'items={["Done-for-you setup"]}']) expect(ticked(`<Checklist id="a" ${s} />`)).toEqual([]);
+  const asks = (s: string) => dataWarnings({ "index.mdx": s }, {}).filter((w) => w.includes("asks for an answer in prose"));
+  expect(asks("Try both, then tell me which one fits.")).toHaveLength(1);
+  expect(asks('Tell me which one fits.\n\n<Decision id="fit" question="Which?" options={["A", "B"]} />')).toEqual([]);
+  expect(asks("```\nTell me which one fits.\n```\n\nThey tell me it works.")).toEqual([]);
+  expect(asks('She let me know one day later.\n\n> Ask: "tell me which files changed"\n\nHe would tell me which to cook.')).toEqual([]);
+  expect(asks('Let me know which you like.\n\n<Comments id="c" />')).toEqual([]);
+
   const says = (s: string, part: string) => dataWarnings({ "index.mdx": s }, {}).some((w) => w.includes(part));
   expect(says('<Callout type="warning">Careful</Callout>', "takes tone")).toBe(true);
   expect(says('<Callout tone="warning">Careful</Callout>', "takes tone")).toBe(false);

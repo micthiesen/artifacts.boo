@@ -4,7 +4,7 @@ A change guide explains a code change (a pull request or a branch) to someone
 who has no context: they manage many agents, switch tasks constantly and may not
 know the codebase. They should understand the change and know what to do in
 about two minutes, on a phone. It is one page that always has the same order:
-verdict and next action, questions only they can judge, before and after, one
+verdict and next action, places worth a look, before and after, one
 picture, 1 to 6 steps, what was checked, and what to check once it ships.
 Blocks for the optional fields appear only when you fill them, so leave out
 what you have nothing real for.
@@ -52,7 +52,7 @@ or an optional field is malformed (the reason says how to fix it).
   "before": "A full-screen canvas a script redrew after every scroll; iOS ran the script late, so it lagged.",
   "after": "A small canvas on the page that the browser scrolls with the text.",
   "map": "flowchart TD\n  S([Page scrolls]) --> H[Script moves light]:::removed\n  H --> V([Screen])\n  S --> C[Browser moves canvas]:::added\n  C --> V",
-  "lookHere": [{ "q": "Could the canvas ever make a phone page scroll sideways?", "stop": 1 }],
+  "lookHere": [{ "q": "The canvas could make a phone page scroll sideways; only tried at 390 px.", "stop": 1 }],
   "stops": [
     { "title": "The canvas shrinks to fit", "why": "It covered the whole screen; now it is a small box on the page.", "files": ["src/kit/kit.css"], "diff": { "file": "src/kit/kit.css", "lines": "-  position: fixed;\n+  position: absolute;" } },
     { "title": "Scrolling no longer waits for the script", "why": "The browser moves the box with the text, so nothing lags.", "files": ["src/kit/wisp.ts", "test/wisp.test.ts"], "focus": "H C" }
@@ -125,9 +125,9 @@ or an optional field is malformed (the reason says how to fix it).
   picture worth drawing, and a diagram of how you sorted the files isn't one.
 - `lookHere`: 0 to 3 places worth a reader's own look (a choice you made that
   they may want to challenge, a risk nobody could check), each pointing at its
-  step. Nothing here can be answered on the page, so it never holds a question
-  you need answered: that goes in `decide` with `ask.kind: "decide"`, where
-  the answer is given and kept. An `approve` that also says someone should
+  step. `q` is a statement, what you chose or couldn't check, not a question:
+  nothing here can be answered on the page. A question goes in `decide` with
+  `ask.kind: "decide"`, where the answer is given and kept. An `approve` that also says someone should
   look first is a `decide` or a `try`. Zero is fine; never pad. Don't repeat
   what "Checked" already says.
 - `stops`: 1 to 6 steps, in the order a reader understands them: start where a

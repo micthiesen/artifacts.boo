@@ -178,7 +178,7 @@ export type HubApi = AsyncMethods<
   Pick<
     Workspace,
     | "provision" | "access" | "colourOf" | "info" | "rename" | "stats" | "destroy" | "members" | "setMember" | "createToken" | "tokens"
-    | "revokeToken" | "verifyAgentToken" | "signedIn" | "closeSockets" | "allowMail" | "indexData" | "listPage" | "exists" | "forgetPerson" | "spendToken" | "openArtifact" | "recordGrant" | "grants" | "forgetGrants" | "list" | "meta" | "roleFor" | "files" | "grep" | "build" | "history" | "create"
+    | "revokeToken" | "verifyAgentToken" | "signedIn" | "closeSockets" | "allowMail" | "indexData" | "listPage" | "exists" | "forgetPerson" | "spendToken" | "openArtifact" | "recordGrant" | "grants" | "forgetGrants" | "list" | "meta" | "roleFor" | "files" | "grep" | "unsaidAnswers" | "build" | "history" | "create"
     | "editText" | "writeFiles" | "patchData" | "revert" | "updateMeta" | "share" | "delete" | "state" | "setState"
     | "recordError" | "errors" | "runRenderCheck" | "putAsset" | "deleteAsset" | "assets" | "asset" | "allowedHosts"
     | "setHostAllowed" | "sources" | "setSource" | "removeSource" | "refreshSources" | "shareSummaries" | "exportPage"
@@ -4386,6 +4386,29 @@ export class Workspace extends DurableObject {
     this.notifyUpdate(id, actor, next, note, opts.origin, opts.onBehalf);
     this.notifyStale(id, actor, current, next, note, opts.origin, opts.onBehalf);
     return { ok: true, id, version: next, files: Object.keys(files).sort(), ...(warnings.length ? { warnings } : {}) };
+  }
+
+  /** The Decisions answered on a page whose Summary hasn't changed since: it still says what it said to whoever answered. */
+  unsaidAnswers(id: string): string[] {
+    const current = this.requireArtifact(id).version as number;
+    const summary = summaryText(this.files(id));
+    if (summary === null) return [];
+    const same = new Map<number, boolean>([[current, true]]);
+    return this.sql
+      .exec(`SELECT key, value FROM state WHERE artifact_id = ? AND substr(key, 1, 7) = 'decide/'`, id)
+      .toArray()
+      .filter((r) => {
+        const on = (JSON.parse(r.value as string) as { version?: number } | null)?.version;
+        if (typeof on !== "number") return false;
+        if (!same.has(on)) {
+          // Versions past HISTORY_KEEP are gone: nothing to compare with, so nothing to say.
+          const then = this.sql.exec(`SELECT files FROM history WHERE artifact_id = ? AND version = ?`, id, on).toArray()[0];
+          const files = then ? this.publishedFiles(id, then.files as string) : null;
+          same.set(on, files !== null && summaryText(files) === summary);
+        }
+        return same.get(on)!;
+      })
+      .map((r) => (r.key as string).slice("decide/".length));
   }
 
   /** The Decisions answered by someone looking at this version. */

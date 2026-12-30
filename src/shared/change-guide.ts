@@ -225,7 +225,7 @@ export function checkChangeGuide(value: unknown, nodes?: Set<string>): string[] 
 
   if (g.lookHere !== undefined) {
     const look = Array.isArray(g.lookHere) ? g.lookHere : [];
-    if (!Array.isArray(g.lookHere) || look.length > GUIDE_LIMITS.lookHere) out.push(`"lookHere" has at most ${GUIDE_LIMITS.lookHere} questions`);
+    if (!Array.isArray(g.lookHere) || look.length > GUIDE_LIMITS.lookHere) out.push(`"lookHere" has at most ${GUIDE_LIMITS.lookHere} places`);
     for (const l of look) {
       if (!isObj(l) || !isText(l.q) || !Number.isInteger(l.stop) || (l.stop as number) < 1 || (l.stop as number) > stops.length) {
         out.push(`each "lookHere" item is {q, stop} with stop a step number from 1 to ${stops.length}`);
@@ -414,11 +414,13 @@ const PROOF_OR_DOCS = /(?:^|\/)(?:tests?|__tests__|e2e|docs?)\/|\.(?:test|spec)\
 
 /** What saves but reads worse than it should: told to the agent, never shown to a reader. */
 export function guideWarnings(g: ChangeGuideData): string[] {
+  const asks = (g.lookHere ?? []).filter((l) => /\?\s*$/.test(l.q));
+  const look = asks.length ? [`"lookHere" can't be answered on the page, but asks "${asks[0]!.q}": say what you chose or couldn't check, or ask it in "decide"`] : [];
   // A change that is only tests or docs has nowhere else to put them.
-  if (g.files.every((f) => PROOF_OR_DOCS.test(f.path))) return [];
-  return g.stops.flatMap((s, i) =>
+  if (g.files.every((f) => PROOF_OR_DOCS.test(f.path))) return look;
+  return [...look, ...g.stops.flatMap((s, i) =>
     s.files.length && s.files.every((f) => PROOF_OR_DOCS.test(f)) ? [`step ${i + 1} ("${s.title}") is only tests or docs: move them to the step whose code or behaviour they cover, and drop this one`] : [],
-  );
+  )];
 }
 
 /**

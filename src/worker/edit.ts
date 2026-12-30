@@ -132,22 +132,25 @@ export type GrepMatch = { path: string; line: number; text: string };
 /** How much of each line a regex search tries (a minified or data line can be very long). */
 const LINE_TESTED = 1000;
 
-export function grepFiles(files: Record<string, string>, pattern: string, onlyPath?: string, limit = 50): GrepMatch[] {
-  const literal = () => new RegExp(pattern.slice(0, 500).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-  let re: RegExp;
+/** What a pattern is searched for as: `plain` when it isn't run as a regex, which the caller has to be told. */
+export function grepPattern(pattern: string): { re: RegExp; plain: boolean } {
+  const literal = () => ({ re: new RegExp(pattern.slice(0, 500).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), plain: true });
   // A pattern that could backtrack for ages would stall the whole workspace while it runs, so it's searched for as
   // plain text instead: any repeated group (`(a|aa)+`), a back-reference, or more than one repeat of any kind
   // (`a*a*c` is cubic in a line, `a?a?a?…aaa` exponential). With one, a line costs at most its length squared,
   // and only its first LINE_TESTED characters are tried.
-  const repeats = (pattern.match(/(?<!\\)[*+?]|\{\d+(,\d*)?\}/g) ?? []).length;
-  if (pattern.length > 200 || /\)\s*[+*?{]/.test(pattern) || /\\[1-9]|\\k</.test(pattern) || repeats > 1) re = literal();
-  else {
-    try {
-      re = new RegExp(pattern, "i");
-    } catch {
-      re = literal();
-    }
+  // The "?" that opens a `(?:` is no repeat.
+  const repeats = (pattern.match(/(?<![\\(])[*+?]|\{\d+(,\d*)?\}/g) ?? []).length;
+  if (pattern.length > 200 || /\)\s*[+*?{]/.test(pattern) || /\\[1-9]|\\k</.test(pattern) || repeats > 1) return literal();
+  try {
+    return { re: new RegExp(pattern, "i"), plain: false };
+  } catch {
+    return literal();
   }
+}
+
+export function grepFiles(files: Record<string, string>, pattern: string, onlyPath?: string, limit = 50): GrepMatch[] {
+  const { re } = grepPattern(pattern);
   const out: GrepMatch[] = [];
   for (const [path, content] of Object.entries(files)) {
     if (onlyPath && path !== onlyPath) continue;

@@ -881,6 +881,15 @@ function pageProseWarnings(code: Record<string, string>, data: Record<string, Js
   if (kitTags(code, "Decision").some((attrs) => DECIDED_TEXT.test(attrs))) {
     out.push(`A <Decision> whose description says it was decided still shows as open. Record an answer they gave you with decided={{ choice, by, on: "YYYY-MM-DD", note? }}, or ask them to answer on the page`);
   }
+  // "Done: book the room" typed into an item: the box stays empty and the count says nothing is done.
+  if (kitTags(code, "Checklist").some((attrs) => /["'`]\s*done(?::|\s+[—–-]\s)/i.test(/\bitems=\{\[[\s\S]*?\]\}/.exec(attrs)?.[0] ?? ""))) {
+    out.push(`A <Checklist> item that starts with "Done:" still shows unticked. Keep the item's words and tick it with artifact_state: key check/<id>/<slug> = {"done": true}`);
+  }
+  // Only as a request, opening a sentence or after "then": a story may say someone told me which. Quotes are someone's words.
+  if (!/<(?:Decision|Form|Poll|Approval|Ledger|Comments|Notes)\b/.test(all)) {
+    const ask = /(?:^(?:[-*]|\d+\.)?[ \t]*|[.!?:;][ \t]+|\b(?:then|please)[ \t]+)((?:tell me|let me know)[ \t]+(?:which|one|whether)\b[^.\n]{0,60})/im.exec(mdx);
+    if (ask) out.push(`"${ask[1]!.trim()}" asks for an answer in prose, where nobody can give it: use a <Decision> (one choice) or a <Form> (measurements, several facts)`);
+  }
   for (const attrs of kitTags(code, "Table")) {
     const file = /\bdata=["']([^"']+)["']/.exec(attrs)?.[1];
     if (!file || /\blimit=/.test(attrs) || /\bcards=["']never["']/.test(attrs)) continue;

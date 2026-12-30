@@ -100,11 +100,14 @@ test("a save after an answer says so while the Summary still reads as it did bef
   };
   expect(await save("Notes.", "More notes.")).toEqual([]);
   h.hub.setState(r.id, { "decide/day": { choice: "Mon", version: 2 } }, OWNER, undefined, { role: "owner" });
+  expect(h.hub.unsaidAnswers(r.id)).toEqual(["day"]);
   expect(await save("More notes.", "Even more.")).toEqual([expect.stringContaining('Decision "day" was answered')]);
+  expect(h.hub.unsaidAnswers(r.id)).toEqual(["day"]);
   // Said once: the next save replaces a version nobody answered on.
   expect(await save("Even more.", "Done.")).toEqual([]);
   h.hub.setState(r.id, { "decide/day": { choice: "Tue", version: 4 } }, OWNER, undefined, { role: "owner" });
   expect(await save("Pick a day.", "It's `Tuesday`.")).toEqual([]);
+  expect(h.hub.unsaidAnswers(r.id)).toEqual([]);
   h.hub.setState(r.id, { "decide/day": { choice: "Mon", version: 5 } }, OWNER, undefined, { role: "owner" });
   expect(await save("`Tuesday`", "`Monday`")).toEqual([]);
 });

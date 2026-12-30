@@ -41,7 +41,8 @@ fixed order.
   ("raise the Sentry quota?"). A question in prose doesn't get answered, and
   its answer isn't kept.
 - **At most about 5 Decisions.** More means the proposal is several; split it
-  or decide the small ones yourself and say so. Use an `Approval` only for a
+  or decide the small ones yourself and say so. (A list of independent ideas
+  to pick from isn't a proposal: topic `"live"`.) Use an `Approval` only for a
   go/no-go on the whole page, never alongside Decisions asking the same.
 - **Recommend.** Every Decision has `recommended`, and the Summary says why.
 - **Read the note with the answer.** An answer is `{choice, note}` at

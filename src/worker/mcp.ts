@@ -6,6 +6,7 @@ import type { EventsResult, HubApi, PollInput, SourceInfo, SubscribeInput, Unsub
 import { EVENT_ERRORS, EVENT_TYPES, EVENTS_EXTENSION } from "./events.ts";
 import { ANCHOR_TARGET_MAX, type SiteProposal, type SiteState, type Thread } from "../shared/protocol.ts";
 import { sitePath } from "./site.ts";
+import { grepPattern } from "./edit.ts";
 import { HOME, VIEWS_KEEP_DAYS, addDays, summarizeViews, utcDay, viewsText } from "./site-views.ts";
 import { isValidPrincipal, sharePrincipal } from "./principal.ts";
 import { openDecisions } from "./compile.ts";
@@ -562,7 +563,7 @@ export const TOOLS: Tool[] = [
     name: "artifact_grep",
     title: "artifacts.boo: grep",
     description:
-      "artifacts.boo: search an artifact's files (regex, case-insensitive) and return the first 50 matching lines with line numbers. Use it to find exact text for artifact_edit without reading whole files.",
+      "artifacts.boo: search an artifact's files (regex, case-insensitive, with at most one repeat such as * or +) and return the first 50 matching lines with line numbers. Use it to find exact text for artifact_edit without reading whole files.",
     inputSchema: {
       type: "object",
       properties: { id, pattern: { type: "string" }, path: { type: "string", description: "Limit to one file." } },
@@ -573,10 +574,14 @@ export const TOOLS: Tool[] = [
     need: "view",
     run: async (args, { hub }) => {
       const matches = await hub.grep(String(args.id), String(args.pattern), args.path as string | undefined);
+      // Said, or an agent takes "No matches" for a pattern that never ran as the page being clean.
+      const plain = grepPattern(String(args.pattern)).plain
+        ? "\n(Searched as plain text, not as a regex: it isn't a valid one, or it could run too long. A pattern may have one repeat (*, +, ? or {n}), no repeated group and at most 200 characters. Split it into simpler searches.)"
+        : "";
       return {
-        text: matches.length
+        text: `${matches.length
           ? `${matches.map((m) => `${m.path}:${m.line}: ${m.text}`).join("\n")}${matches.length >= 50 ? "\n(first 50 matches; narrow the pattern or pass path)" : ""}`
-          : "No matches.",
+          : "No matches."}${plain}`,
         structured: { matches },
       };
     },
@@ -975,8 +980,12 @@ export const TOOLS: Tool[] = [
       }
       const next = offset + shown;
       const more = next < keys.length ? `\n(${keys.length - next} more keys; pass offset: ${next}, or a narrower prefix)` : "";
+      const unsaid = Object.keys(page).some((k) => k.startsWith("decide/")) ? await hub.unsaidAnswers(artifactId) : [];
+      const say = unsaid.length
+        ? `\n(The Summary still reads as it did when ${unsaid.length > 3 ? `${unsaid.length} Decisions` : unsaid.map((d) => `Decision "${d}"`).join(", ")} ${unsaid.length > 1 ? "were" : "was"} answered. If you manage this page, make it say what was decided and where the work stands, and the title too if it still asks.)`
+        : "";
       return {
-        text: shown ? `${PEOPLE_SAID}\n${JSON.stringify(page, null, 1)}${more}` : keys.length ? `No keys past offset ${offset} (${keys.length} in all).` : prefix ? `No keys start with "${prefix}".` : "No shared state yet.",
+        text: shown ? `${PEOPLE_SAID}\n${JSON.stringify(page, null, 1)}${more}${say}` : keys.length ? `No keys past offset ${offset} (${keys.length} in all).` : prefix ? `No keys start with "${prefix}".` : "No shared state yet.",
         structured: { state: page, total: keys.length, offset, more: next < keys.length },
       };
     },

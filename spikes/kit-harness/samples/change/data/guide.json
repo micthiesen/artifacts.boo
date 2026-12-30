@@ -20,11 +20,11 @@
  "map": "flowchart TD\n  S([Page scrolls]) --> H[Script redraws]:::removed\n  H --> R[Full-screen canvas]:::removed\n  S --> C[Browser moves canvas]:::added\n  M([Wisp moves]) --> F[Fit canvas to wisp]:::added\n  F --> C\n  R --> V([Screen])\n  C --> V",
  "lookHere": [
   {
-   "q": "Could the canvas ever make a phone page scroll sideways?",
+   "q": "The canvas could make a phone page scroll sideways; only tried at 390 px.",
    "stop": 2
   },
   {
-   "q": "Is it fine that the splash page wisp changed too?",
+   "q": "The splash page wisp changed too, since both use the same body.",
    "stop": 3
   }
  ],
@@ -69,7 +69,9 @@
    "why": "The page still tells the wisp it scrolled, but the browser has already moved it with the text, so nothing lags. Only while it waits at the screen's edge is it pinned to the screen instead.",
    "files": [
     "src/kit/wisp.ts",
-    "src/shell/splash-wisp.ts"
+    "src/shell/splash-wisp.ts",
+    "README.md",
+    "package.json"
    ],
    "focus": "S H C",
    "state": {
@@ -123,6 +125,16 @@
    "path": "test/motion.test.ts",
    "add": 3,
    "del": 2
+  },
+  {
+   "path": "README.md",
+   "add": 2,
+   "del": 1
+  },
+  {
+   "path": "package.json",
+   "add": 2,
+   "del": 1
   }
  ]
 }

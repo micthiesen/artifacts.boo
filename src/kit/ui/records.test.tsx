@@ -108,4 +108,19 @@ test("in a render check a Figure loads at once and holds the result until its im
   expect(checkHeld()).toBe(true);
   img.dispatchEvent(new Event("load"));
   expect(checkHeld()).toBe(false);
+  store.setBoot(boot);
+});
+
+test("a Figure nobody scrolled to loads before its address stops working", async () => {
+  const real = globalThis.setTimeout;
+  const late: (() => void)[] = [];
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => (ms && ms > 60_000 ? (late.push(fn), 0) : real(fn, ms, ...rest))) as typeof setTimeout;
+  try {
+    await show(<Figure src="data:image/png;base64,AAAA" alt="Far down" />);
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  expect(container.querySelector("img")!.getAttribute("loading")).toBe("lazy");
+  await act(async () => late.forEach((fn) => fn()));
+  expect(container.querySelector("img")!.getAttribute("loading")).toBe("eager");
 });

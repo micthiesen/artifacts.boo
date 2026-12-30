@@ -134,7 +134,7 @@ export default function ChangeGuideImpl({ data: path }: { data: string }) {
       {g.lookHere && g.lookHere.length > 0 && (
         <section aria-labelledby="only-you-can-judge" className="my-6">
           <h2 id="only-you-can-judge" className="mb-2 scroll-mt-20 font-display text-[1.15rem] font-semibold" data-key-stop="">
-            <span aria-hidden="true" className="mr-1.5 text-caution">?</span>Only you can judge
+            Worth a look
           </h2>
           <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
             {g.lookHere.map((l, i) => (
@@ -472,6 +472,8 @@ function Files({ files }: { files: GuideFile[] }) {
     <div data-speak="skip" data-key-stop="">
       <ul className="flex flex-col gap-0.5 rounded-lg border border-border py-1">
         {shown.map((g) => {
+          // Files at the repository's root have no folder to sit under.
+          if (!g.dir) return g.items.map((f) => <FileLine key={f.path} item={f} />);
           if (g.items.length === 1) return <FileLine key={g.dir + g.items[0]!.name} item={g.items[0]!} />;
           // Mirrored lines in one folder usually share their roots: say them once, on the folder.
           const roots = g.items[0]!.roots?.join("\0");

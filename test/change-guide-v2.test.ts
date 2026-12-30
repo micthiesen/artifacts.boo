@@ -178,6 +178,13 @@ test("a step of only tests or docs is pointed out, unless the whole change is", 
   expect(guideWarnings(guide([["docs/a.md"], ["docs/b.md"]]))).toEqual([]);
 });
 
+test("a question in lookHere is pointed out, since nobody can answer it there", () => {
+  const guide = (q: string, path = "src/a.ts") => ({ ...example, stops: [{ title: "S", why: "w", files: [path] }], files: [{ path }], lookHere: [{ q, stop: 1 }] }) as never;
+  expect(guideWarnings(guide("Is 30 days right?"))).toEqual([expect.stringContaining('"Is 30 days right?"')]);
+  expect(guideWarnings(guide("Is 30 days right?", "docs/a.md"))).toHaveLength(1);
+  expect(guideWarnings(guide("Links last 30 days, a guess."))).toEqual([]);
+});
+
 test("a big change can list folders, which count their files; a guide may have no map", () => {
   const files = [
     { path: "supabase/functions/", files: 429, add: 10, del: 900 },

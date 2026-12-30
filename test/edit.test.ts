@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyJsonPatch, applyTextEdits, EditError, grepFiles } from "../src/worker/edit.ts";
+import { applyJsonPatch, applyTextEdits, EditError, grepFiles, grepPattern } from "../src/worker/edit.ts";
 
 describe("applyTextEdits", () => {
   test("replaces a unique match", () => {
@@ -44,4 +44,9 @@ describe("applyJsonPatch", () => {
 
 test("grepFiles returns line numbers", () => {
   expect(grepFiles({ "a.md": "x\nfoo bar\ny" }, "foo")).toEqual([{ path: "a.md", line: 2, text: "foo bar" }]);
+});
+
+test("a pattern that isn't run as a regex is reported as plain text", () => {
+  for (const p of ["^#{1,2} .*key", "(a+)+", "(unclosed", "x".repeat(201)]) expect(grepPattern(p).plain).toBe(true);
+  for (const p of ["(?:posts|pages)/.*", "^#+ title", "a|b", "plain words"]) expect(grepPattern(p).plain).toBe(false);
 });

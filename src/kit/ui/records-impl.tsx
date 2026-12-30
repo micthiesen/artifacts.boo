@@ -164,12 +164,20 @@ export function RecordImpl({ data, items, title, className }: RecordProps) {
 
 // ---- Figure -----------------------------------------------------------------------
 
+/** An uploaded file's address works for 10 minutes after the page opened (FRAME_TTL), so pictures not scrolled to yet load before then. */
+const LOAD_BY_MS = 8 * 60_000;
+
 export function FigureImpl({ src, alt, caption, credit, creditUrl, className }: FigureProps) {
   useSyncExternalStore(store.subscribe, store.getBoot);
   const url = store.assetUrl(src);
   const [open, setOpen] = React.useState(false);
   const checking = store.getBoot()?.check === true;
   const img = React.useRef<HTMLImageElement>(null);
+  const [soon, setSoon] = React.useState(false);
+  React.useEffect(() => {
+    const timer = setTimeout(() => setSoon(true), LOAD_BY_MS);
+    return () => clearTimeout(timer);
+  }, []);
   // A picture of the whole page never scrolls, so a lazy image far down would be blank in it: the render check
   // loads images at once and waits for them, though not for long.
   React.useLayoutEffect(() => {
@@ -193,7 +201,7 @@ export function FigureImpl({ src, alt, caption, credit, creditUrl, className }: 
         aria-label={`Enlarge image: ${alt}`}
         className="block max-w-full cursor-zoom-in rounded-lg outline-none focus-visible:focus-halo"
       >
-        <img ref={img} src={url} alt={alt} loading={checking ? "eager" : "lazy"} decoding="async" className="block h-auto max-w-full rounded-lg border border-border" />
+        <img ref={img} src={url} alt={alt} loading={checking || soon ? "eager" : "lazy"} decoding={checking ? "sync" : "async"} className="block h-auto max-w-full rounded-lg border border-border" />
       </button>
       {(caption || credit) && (
         <figcaption className="mt-2 text-[14px] leading-snug text-muted-foreground">
